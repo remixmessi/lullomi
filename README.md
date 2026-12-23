@@ -41,7 +41,91 @@ chmod 600 config.conf
 
 ### 准备数据库
 
-新站点使用专用空库，先确认后端命令指向该库，再手动执行 Django 迁移。已有站点遇到数据库变更时，按升级流程先备份、校验，再应用目标版本的迁移。[首次初始化](apps/lullomi-server/README.md#在本地运行) · [已有站点升级](deploy/README.md#用脚本更新已有站点)
+在 PostgreSQL 上创建专用空库，将库的所有者设为 `config.conf` 中的 `username`。从仓库根目录开始，将示例连接参数替换为 `[database]` 中的实际值。密码通过 `.pgpass` 或当前终端的 `PGPASSWORD` 提供。若配置了 `sslmode`，相应修改 `PGSSLMODE`。每个库选择下方一种初始化方式。
+
+~~~sh
+export PGHOST=db.example.com PGPORT=5432 PGDATABASE=lullomi PGUSER=lullomi
+export PGSSLMODE=prefer
+~~~
+
+#### 使用 Django 迁移
+
+从仓库根目录运行以下命令。示例为本次管理命令临时生成 `LULLOMI_SECRET`。`migrate` 会创建框架表、业务表和初始数据，并登记迁移记录。最后一条命令应显示没有待执行的迁移。[后端运行说明](apps/lullomi-server/README.md#检查与启动)
+
+~~~sh
+(
+  set -e
+  cd apps/lullomi-server
+  LULLOMI_SECRET="$(uv run --locked python -c 'import secrets; print(secrets.token_urlsafe(64))')"
+  export LULLOMI_SECRET
+  uv run --locked python manage.py migrate --noinput
+  uv run --locked python manage.py migrate --plan
+)
+~~~
+
+#### 全新库手动执行 SQL
+
+以下命令适用于当前版本的原生部署，对应业务结构 `domains.0002_rate_limit_bucket`。在仓库根目录用 `psql` 确认连接目标，再按编号逐条执行。每步成功后才继续下一步。
+
+~~~sh
+psql -X -c '\conninfo'
+~~~
+
+##### 1. 执行建表 SQL
+
+先创建 `lullomi` schema、业务表、索引和触发器。[schema_v1.sql](apps/lullomi-server/domains/migrations/schema_v1.sql)
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 --single-transaction \
+  -f apps/lullomi-server/domains/migrations/schema_v1.sql
+~~~
+
+##### 2. 初始化服务账号、站点策略和登录会话表
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f - <<'SQL'
+SET LOCAL lullomi.actor_id = '00000000-0000-4000-8000-000000000001';
+INSERT INTO lullomi.account (id, username, display_name, account_kind)
+VALUES ('00000000-0000-4000-8000-000000000001', '_worker', '系统', 'service');
+INSERT INTO lullomi.site_policy
+    (site_name, registration_mode, resource_profile, upload_bytes, storage_bytes, worker_limit, retention)
+VALUES ('Lullomi', 'open', 'B', 33554432, 1073741824, 2, '{"daily":14,"weekly":8,"monthly":6}');
+
+CREATE TABLE public.django_session (
+    session_key varchar(40) PRIMARY KEY,
+    session_data text NOT NULL,
+    expire_date timestamptz NOT NULL
+);
+CREATE INDEX django_session_expire_date_idx ON public.django_session (expire_date);
+SQL
+~~~
+
+##### 3. 执行认证限流 SQL
+
+创建注册和登录使用的限流表及索引。[04-认证限流桶-执行.sql](doc/数据库设计/04-认证限流桶-执行.sql)
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 -f 'doc/数据库设计/04-认证限流桶-执行.sql'
+~~~
+
+##### 4. 核对初始化结果
+
+预期服务账号和站点策略各 `1` 条，登录会话和限流记录各 `0` 条。
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 -c "
+  SELECT (SELECT count(*) FROM lullomi.account WHERE username = '_worker') AS worker_accounts,
+         (SELECT count(*) FROM lullomi.site_policy) AS site_policies,
+         (SELECT count(*) FROM public.django_session) AS sessions,
+         (SELECT count(*) FROM lullomi.rate_limit_bucket) AS rate_limit_entries;
+"
+~~~
+
+前三步各自提交事务。某步报错时，确认该步未提交并修复错误后，从该步继续。核对通过后再启动整站。手动初始化的库后续按版本说明应用 SQL，不登记 Django 迁移历史。
+
+`01-建表设计.sql` 用于独立设计库的约束对照。[数据库设计与验证](doc/03-数据库详细设计.md#8-设计验证与后续迁移)
+
+**已有站点升级。** 先停机、备份并校验，再按当前数据库的管理方式应用目标版本的变更。[已有站点升级流程](deploy/README.md#用脚本更新已有站点)
 
 ### 整站启动
 
