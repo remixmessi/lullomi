@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Lullomi · 设计审核</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        --blue: #285947;
+        --line: #d9dccd;
+        --gray: #626c58;
+        font:
+          14px/1.55 "Helvetica Neue",
+          "PingFang SC",
+          "Microsoft Yahei",
+          sans-serif;
+        color: #29362f;
+        background: #eeeee4;
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      input,
+      select,
+      textarea,
+      a {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      header a,
+      select,
+      input {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #f9f9f1;
+        padding: 7px 13px;
+        cursor: pointer;
+        white-space: nowrap;
+        text-decoration: none;
+      }
+      input,
+      textarea {
+        cursor: text;
+      }
+      button:hover,
+      header a:hover,
+      select:hover {
+        color: var(--blue);
+        border-color: var(--blue);
+      }
+      button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      button.on,
+      button[aria-pressed="true"] {
+        color: var(--blue);
+        background: #dae6d4;
+        border-color: #bbcaaf;
+        font-weight: 600;
+      }
+      button.blue {
+        background: var(--blue);
+        color: #fff;
+        border-color: var(--blue);
+      }
+      button.blue:hover {
+        background: #163c2d;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      select:focus-visible {
+        outline: 2px solid #5a8956;
+        outline-offset: 2px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      small,
+      .muted {
+        color: var(--gray);
+        font-size: 13px;
+      }
+      header,
+      nav,
+      .row,
+      .logo,
+      .title,
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header,
+      nav {
+        background: #f9f9f1;
+        padding: 0 26px;
+        min-height: 68px;
+        position: sticky;
+        top: 0;
+        border-bottom: 1px solid var(--line);
+        z-index: 3;
+      }
+      .logo {
+        font-size: 24px;
+        letter-spacing: -1px;
+        font-weight: 750;
+        gap: 8px;
+      }
+      .logo svg {
+        width: 32px;
+      }
+      .grow {
+        flex: 1;
+      }
+      .line {
+        height: 19px;
+        border-left: 1px solid var(--line);
+        margin: 0 10px;
+      }
+      .body {
+        display: grid;
+        grid-template-columns: 238px minmax(0, 1fr);
+      }
+      aside {
+        padding: 26px 16px;
+        background: #f9f9f1;
+        height: calc(100dvh - 68px);
+        position: sticky;
+        top: 68px;
+        overflow: auto;
+        border-right: 1px solid var(--line);
+      }
+      aside button {
+        border-color: transparent;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        text-align: left;
+        padding: 9px 11px;
+      }
+      aside button.on,
+      aside button:hover {
+        border-color: transparent;
+      }
+      aside small {
+        color: inherit;
+        opacity: 0.76;
+        font-size: 12px;
+      }
+      aside p {
+        margin: 4px 12px 11px;
+        font-weight: 600;
+      }
+      aside hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 22px 12px;
+      }
+      main {
+        padding: 32px 3vw 64px;
+        max-width: 1920px;
+        width: 100%;
+        margin: auto;
+      }
+      h1 {
+        font-size: 29px;
+        letter-spacing: -0.8px;
+      }
+      #sub {
+        margin-top: 5px;
+      }
+      .title {
+        margin-bottom: 26px;
+        flex-wrap: wrap;
+      }
+      #search {
+        width: 205px;
+      }
+      #list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+        gap: 25px 20px;
+      }
+      .tile {
+        display: block;
+        border: none;
+        border-radius: 0;
+        background: none;
+        padding: 0;
+        text-align: left;
+        white-space: normal;
+      }
+      .tile img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 3/2;
+        border: 1px solid #ccd4c3;
+        border-radius: 5px;
+        background: #f9f9f1;
+      }
+      .tile:hover img {
+        border-color: var(--blue);
+        box-shadow: 0 4px 12px #28594711;
+      }
+      .tile .row {
+        padding: 11px 2px 0;
+        gap: 8px;
+      }
+      .tile strong {
+        font-weight: 600;
+      }
+      .number {
+        font-weight: 650;
+        color: var(--blue);
+      }
+      .tile small {
+        font-size: 12px;
+      }
+      .s1 {
+        color: #11634d;
+      }
+      .s2 {
+        color: #a34412;
+      }
+      #count {
+        color: var(--blue);
+        font-weight: 600;
+        white-space: nowrap;
+        margin-right: 12px;
+      }
+      #alert {
+        position: fixed;
+        left: 50%;
+        transform: translateX(-50%);
+        bottom: 30px;
+        background: #151923;
+        color: white;
+        padding: 12px 24px;
+        border-radius: 6px;
+        z-index: 8;
+      }
+      #detail {
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      nav {
+        min-height: 62px;
+        padding: 10px 20px;
+        flex-wrap: wrap;
+      }
+      nav h2 {
+        font-size: 17px;
+      }
+      .stage {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+      }
+      .viewport {
+        flex: 1;
+        min-width: 0;
+        padding: 20px;
+        overflow: auto;
+        display: flex;
+        background: #d9dece;
+      }
+      .frame {
+        position: relative;
+        margin: auto;
+        flex: none;
+        box-shadow: 0 4px 18px #12183c18;
+      }
+      .frame img {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #spots {
+        position: absolute;
+        inset: 0;
+      }
+      .spot {
+        position: absolute;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 3px;
+        padding: 0;
+      }
+      .spot:hover,
+      .show .spot {
+        border-color: #486847;
+        background: #426b501c;
+      }
+      .show .spot:hover {
+        background: #426b5038;
+      }
+      .review {
+        width: 290px;
+        background: #f9f9f1;
+        border-left: 1px solid var(--line);
+        padding: 25px 20px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 17px;
+      }
+      .review h3 {
+        font-size: 18px;
+      }
+      .review label {
+        font-weight: 600;
+      }
+      #status {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        margin-top: 8px;
+      }
+      #status button {
+        padding: 8px 0;
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        border-radius: 6px;
+        border: 1px solid #c3cabb;
+        padding: 12px;
+        margin: 8px 0;
+        resize: vertical;
+        min-height: 110px;
+        font-weight: 400;
+      }
+      #save {
+        font-weight: 400;
+        font-size: 12px;
+      }
+      .review .actions button {
+        flex: 1;
+      }
+      .review a {
+        color: var(--blue);
+        text-decoration: none;
+      }
+      #context {
+        font-size: 13px;
+        color: var(--gray);
+        margin-bottom: 5px;
+      }
+      #hint {
+        font-size: 13px;
+        line-height: 1.8;
+        color: #4e6152;
+      }
+      #detail.wide .review {
+        display: none;
+      }
+      #detail.wide .viewport {
+        padding: 0;
+      }
+      #detail:fullscreen {
+        background: #f9f9f1;
+      }
+      #detail.wide:not(:fullscreen) {
+        position: fixed;
+        inset: 0;
+        z-index: 5;
+      }
+      #error {
+        color: #9f3514;
+        background: #fff1df;
+        padding: 8px 20px;
+      }
+      #source {
+        display: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      #welcome {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: -5px 0 26px;
+      }
+      #welcome button {
+        background: transparent;
+        padding: 5px 11px;
+        font-size: 13px;
+        border-color: #c3ccbb;
+      }
+      .back {
+        padding: 7px 10px;
+      }
+      #export {
+        min-width: 100px;
+      }
+      #viewerCount {
+        white-space: nowrap;
+      }
+      #home {
+        min-height: 100dvh;
+      }
+      .compact {
+        font-size: 13px;
+      }
+      #none {
+        padding: 60px 0;
+        text-align: center;
+      }
+      @media (min-width: 1470px) {
+        #list {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 1180px) {
+        .optional {
+          display: none;
+        }
+        .review {
+          width: 253px;
+          padding: 20px 16px;
+        }
+        .body {
+          grid-template-columns: 212px minmax(0, 1fr);
+        }
+        main {
+          padding: 26px;
+        }
+        .title {
+          gap: 8px;
+        }
+        aside {
+          padding: 20px 10px;
+        }
+        header {
+          padding: 0 16px;
+        }
+        nav {
+          padding: 9px 12px;
+          gap: 6px;
+        }
+        nav button {
+          padding: 6px 9px;
+        }
+      }
+      @media (max-width: 900px) {
+        header {
+          flex-wrap: wrap;
+          padding: 12px;
+          position: static;
+        }
+        header .line,
+        header .desc,
+        #side {
+          display: none;
+        }
+        #source {
+          display: block;
+          max-width: 100%;
+        }
+        .body {
+          display: block;
+        }
+        main {
+          padding: 20px 16px;
+        }
+        #count {
+          margin: 0;
+        }
+        .stage {
+          display: block;
+          overflow: auto;
+        }
+        .viewport {
+          padding: 10px;
+          min-height: 30dvh;
+          height: min(69vw, 70dvh);
+        }
+        .review {
+          width: 100%;
+          border: 0;
+          gap: 12px;
+        }
+        .wide .viewport {
+          height: 100%;
+        }
+        nav {
+          position: static;
+        }
+        #search {
+          width: 155px;
+        }
+        .title > div:first-child {
+          width: 100%;
+        }
+        .title .grow {
+          display: none;
+        }
+        #zoom {
+          max-width: 96px;
+        }
+        .wide .stage {
+          display: flex;
+        }
+        #detail nav h2 {
+          font-size: 15px;
+        }
+        #welcome {
+          gap: 6px;
+        }
+      }
+      @media (max-width: 520px) {
+        header button,
+        header a,
+        nav button,
+        nav select,
+        header select {
+          font-size: 12px;
+          padding: 6px 8px;
+        }
+        header .logo {
+          font-size: 20px;
+        }
+        header .logo svg {
+          width: 26px;
+        }
+        #zoom {
+          max-width: 80px;
+        }
+        #viewerCount {
+          font-size: 12px;
+        }
+        .review {
+          padding-bottom: 50px;
+        }
+        #list {
+          grid-template-columns: 1fr;
+        }
+        #source {
+          width: 100%;
+        }
+        #search {
+          flex: 1;
+          width: 110px;
+        }
+        #detail nav {
+          gap: 5px;
+        }
+        nav .line {
+          display: none;
+        }
+        nav .grow {
+          flex-basis: 20%;
+        }
+      }
+    h1,.logo{font-family:Baskerville,'Songti SC',serif;color:#264f3b}header .logo{font-size:27px}.tile img{border-radius:15px}header button,header a,nav button,nav select,main input,main select,.review button,aside button{border-radius:22px}#welcome button:first-child{background:#265342;color:#faf9f2}.review h3{font-family:'Songti SC',serif}aside{padding-top:12px}aside button{padding-block:7px}aside hr{margin-block:13px}
+</style>
+  </head>
+  <body>
+    <div id="error" role="alert" hidden></div>
+    <div id="home">
+      <header>
+        <div class="logo">
+          <svg viewBox="0 0 44 44" fill="currentColor"><path d="M21 36C19 26 11 18 3 17L4 31C11 31 17 33 21 36ZM23 36C29 32 34 31 40 31L42 16C32 17 24 26 23 36Z"/><path d="M21 31Q21 19 34 12Q32 7 35 3Q22 6 20 17Q17 11 10 9L11 17Q19 22 21 31"/><circle cx="12" cy="4.8" r="2.7" fill="#c66b3d"/></svg>Lullomi
+        </div>
+        <i class="line"></i><b class="desc">设计审核</b
+        ><span class="grow"></span><span id="count"></span
+        ><a href="Lullomi-UI设计图册.pdf" target="_blank">PDF 图册</a
+        ><button id="load">导入备份</button
+        ><input id="file" type="file" accept=".json" hidden /><button
+          id="backup"
+        >
+          备份 JSON</button
+        ><button id="export" class="blue">导出审核意见</button>
+      </header>
+      <div class="body">
+        <aside id="side"></aside>
+        <main>
+          <div class="title">
+            <div>
+              <h1 id="section">全部设计图</h1>
+              <div class="muted" id="sub"></div>
+            </div>
+            <div class="grow"></div>
+            <select id="source" aria-label="选择模块或流程"></select
+            ><input
+              id="search"
+              type="search"
+              aria-label="搜索设计图"
+              placeholder="搜索页码或页面名称"
+            /><select id="filter" aria-label="审核状态">
+              <option value="-1">全部状态</option>
+              <option value="0">待审核</option>
+              <option value="1">通过</option>
+              <option value="2">需修改</option>
+              <option value="3">有意见</option>
+            </select>
+          </div>
+          <div id="welcome"></div>
+          <div id="list"></div>
+          <p id="none" hidden>
+            没有匹配的设计图。<button id="reset">查看全部</button>
+          </p>
+        </main>
+      </div>
+    </div>
+    <div id="detail" hidden>
+      <nav>
+        <button id="back" class="back">‹ 总览</button
+        ><button id="undo" hidden>返回上张</button><i class="line"></i>
+        <h2 id="caption"></h2>
+        <span class="grow"></span
+        ><button id="spotsBtn" aria-pressed="false">显示跳转</button
+        ><select id="zoom" aria-label="缩放">
+          <option value="fit">适合窗口</option>
+          <option value="width">适合宽度</option>
+          <option value="1">100%</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option></select
+        ><button id="full">全屏</button><i class="line"></i
+        ><button id="prev" aria-label="上一张">←</button
+        ><span id="viewerCount"></span
+        ><button id="next" aria-label="下一张">→</button>
+      </nav>
+      <div class="stage">
+        <div id="viewport" class="viewport">
+          <div class="frame" id="frame">
+            <img id="shot" alt="" />
+            <div id="spots"></div>
+          </div>
+        </div>
+        <div class="review">
+          <div>
+            <div id="context"></div>
+            <h3>设计审核</h3>
+          </div>
+          <div>
+            <b>审核状态</b>
+            <div id="status">
+              <button>待审核</button><button>通过</button
+              ><button>需修改</button>
+            </div>
+          </div>
+          <div>
+            <label for="notes">本页意见</label
+            ><textarea
+              rows="6"
+              id="notes"
+              placeholder="例如，右栏再窄一些，给正文多留两字宽度。"
+            ></textarea>
+            <div id="save" role="status" class="muted"></div>
+          </div>
+          <button class="blue" id="advance">下一张待审核</button>
+          <div class="actions">
+            <button id="raw">打开原图 ↗</button
+            ><button id="report">导出意见</button>
+          </div>
+          <div id="focusBox">
+            <b>审核重点</b>
+            <p id="focusText" style="margin-top: 6px; color: #314734"></p>
+          </div>
+          <p id="hint"></p>
+          <div class="grow"></div>
+          <small
+            >UI 设计稿 · 示例数据<br />业务操作未接入。审核意见只保存在本机浏览器，请定期导出备份。</small
+          >
+        </div>
+      </div>
+    </div>
+    <div id="alert" role="status" hidden></div>
+    <script>
+      const pages=/*PAGES*/,routes=/*ROUTES*/;
+
+
+      const $=id=>document.getElementById(id),all='全部设计图',groups=[...new Set(pages.map(x=>x.group))],labels=['待审核','通过','需修改'],key='lullomi-design-review-v2',byId=id=>pages[+id-1],src=x=>'设计图/'+encodeURIComponent(x.file);
+      const added='本次新增',changed='原图补充入口',isNew=x=>+x.id>=102&&+x.id<=142;
+      const groupHash=g=>g===added?'#new':g===changed?'#updated':'';
+      let scope=location.hash==='#new'?added:location.hash==='#updated'?changed:all,queue=[],trail=[],current,result={},saved=true,clock,scrollPos=0;
+      const state=x=>result[x.id]||{status:0,note:''};
+      function warn(msg){$('error').textContent=msg;$('error').hidden=!msg;$('save').textContent=msg||'已保存在本机浏览器'}
+      function toast(msg){$('alert').textContent=msg;$('alert').hidden=false;clearTimeout(clock);clock=setTimeout(()=>$('alert').hidden=true,2900)}
+      function validate(d){if(!d||Array.isArray(d)||typeof d!=='object'||Object.entries(d).some(([id,v])=>byId(id)?.id!==id||!v||![0,1,2].includes(v.status)||typeof v.note!=='string'))throw Error();return d}
+      try{result=validate(JSON.parse(localStorage.getItem(key)||'{}'))}catch{saved=false;warn('无法读取本地记录，请导出 JSON 备份。')}
+      function save(){try{localStorage.setItem(key,JSON.stringify(result));saved=true;warn('')}catch{saved=false;warn('无法自动保存。请返回总览并导出 JSON 备份。')}}
+      const groupPages=g=>g===all?pages:g===added?pages.filter(isNew):g===changed?pages.filter(x=>+x.id<102&&x.links.some(([n])=>n>=102)):routes[g]?routes[g].map(byId):pages.filter(x=>x.group===g);
+      const progress=()=>`${pages.filter(x=>state(x).status===1).length} 张通过，${pages.filter(x=>state(x).status===2).length} 张需修改，${pages.filter(x=>!state(x).status).length} 张待审核`;
+      function choose(g){scope=g;history.replaceState(null,'',location.href.split('#')[0]+groupHash(scope));$('search').value='';$('filter').value=-1;draw();window.scrollTo(0,0)}
+      for(let k of [all,added,changed,...groups,'按流程走查',...Object.keys(routes)]){
+       if(k==='按流程走查'){$('side').insertAdjacentHTML('beforeend','<hr><p>按流程走查</p>');continue}
+       const b=document.createElement('button');b.dataset.group=k;b.innerHTML=`${k}<small>${groupPages(k).length}</small>`;b.onclick=()=>choose(k);$('side').append(b);$('source').add(new Option(k,k));
+      }
+      $('source').onchange=e=>choose(e.target.value);
+      function draw(){
+       const term=$('search').value.trim().toLowerCase(),filter=+$('filter').value;
+       $('source').value=scope;$('section').textContent=scope;
+       document.querySelectorAll('#side button').forEach(el=>el.classList.toggle('on',el.dataset.group===scope));
+       queue=groupPages(scope).filter(x=>[x.id,x.name,x.group].join(' ').toLowerCase().includes(term)&&(filter===-1||(filter===3?!!state(x).note.trim():filter===state(x).status)));
+       $('count').textContent=`已审核 ${pages.filter(x=>state(x).status).length} / ${pages.length}`;
+       $('sub').textContent=`${queue.length} 张 · `+(routes[scope]?'按顺序查看，方向键切换步骤':'第二版 UI 已通过 · 本地逐页记录独立保存 · 示例数据');
+       $('welcome').innerHTML='';if(scope===all&&!term&&filter===-1){for(let [label,id] of [['本次新增',0],['拆书',87],['从书架开始 →',5],['人物档案',26],['故事大纲',25],['手写工作台',14],['AI 主笔',16],['审稿',17],['工作流画布',42],['作者终审',67]]){let b=document.createElement('button');b.textContent=label;b.onclick=()=>id?openPage(byId(id)):choose(added);$('welcome').append(b)}}
+       $('list').innerHTML=queue.map(x=>`<button class="tile" data-id="${x.id}"><img loading="lazy" alt="${x.name}" src="${src(x)}"><span class="row"><span class="number">${x.id}</span><strong>${x.name}</strong><span class="grow"></span><small class="s${state(x).status}">${state(x).note.trim()?'✎　':''}${labels[state(x).status]}</small></span></button>`).join('');$('none').hidden=!!queue.length;
+      }
+      $('list').onclick=e=>{let id=e.target.closest('button')?.dataset.id;if(id)openPage(byId(id))};$('reset').onclick=()=>choose(all);$('search').oninput=draw;$('filter').onchange=draw;
+      function resize(){let v=$('viewport'),z=$('zoom').value,w=v.clientWidth-2*parseFloat(getComputedStyle(v).paddingLeft),h=v.clientHeight-2*parseFloat(getComputedStyle(v).paddingTop),width=z==='fit'?Math.min(w,h*1.5):z==='width'?w:1440*Number(z);$('frame').style.width=width+'px';$('frame').style.height=width/1.5+'px'}
+      new ResizeObserver(resize).observe($('viewport'));$('zoom').onchange=resize;
+      function paintState(){[...$('status').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===state(current).status));$('advance').textContent=queue.some(x=>x!==current&&!state(x).status)?'下一张待审核':'返回总览'}
+function openPage(x){if(!x)return;if(!current)scrollPos=window.scrollY;current=x;
+       $('home').hidden=true;$('detail').hidden=false;$('caption').textContent=`${x.id}　${x.name}`;$('context').textContent=routes[scope]&&queue.includes(x)?scope+' · 流程走查':x.group;
+       const q=queue.includes(x)?queue:pages,i=q.indexOf(x);$('prev').disabled=i<=0;$('next').disabled=i===q.length-1;$('viewerCount').textContent=`${i+1} / ${q.length}`;$('undo').hidden=!trail.length;
+       const ask={7:'从这里能否快速回到上次修改的章节？',8:'只填书名就开写的入口够明显吗？',9:'中途退出或跳过时，哪些策划内容会保留？',10:'能否区分讨论过的备选和已经采纳的设定？',11:'能否一眼看出支持的文件格式？',12:'分章不正确时，能否找到手动修正入口？',13:'能否区分导入旧稿和启动 AI 分析？',15:'阅读宽度、行距和保存提示是否舒适？',17:'能否区分待核实的事实和文风建议？',18:'采纳到草稿和直接定稿的区别是否清楚？',21:'选区和修改范围是否明确？',22:'两端原文和合并选择是否容易区分？',23:'断网时能否看出内容保存在什么地方？',24:'能否看出恢复后得到的是新修订稿？',29:'能否追溯到候选事实的原文？',31:'能否看清已选、复用和实际处理的章节数？',35:'服务地址、模型名和费用信息是否好找？',45:'能否确认生成只限当前章节？',46:'能否看出哪些结果保留，哪些要重试？',58:'未知金额、估算金额和实际金额是否容易区分？',66:'能否看清发给谁、发送什么、排除了什么？',67:'能否直接找到退回、采纳到草稿和定稿三个操作？',69:'能否预判恢复后哪些内容会改变？',73:'能否判断当前在写哪一章，在哪里暂停？',74:'和浅色相比，纸面底色是否适合长时间阅读？',75:'在暗光下，正文和状态栏的对比度是否合适？',77:'未设置模型时能否直接写第一章？',79:'本次需要处理的章节和模型服务是否清楚？',82:'三份内容的来源和最终写入的内容是否清楚？'};
+       $('focusText').textContent=x.goal||ask[+x.id]||'';$('focusBox').hidden=!$('focusText').textContent;
+       $('shot').src=src(x);$('shot').alt=x.name;$('spots').innerHTML=x.links.map(([id,a,b,w,h])=>`<button type="button" class="spot" data-next="${id}" aria-label="跳转到${byId(id).name}" title="${byId(id).id} · ${byId(id).name}" style="left:${a/14.4}%;top:${b/9.6}%;width:${w/14.4}%;height:${h/9.6}%"></button>`).join('');$('hint').textContent=(x.links.length?'点击图中已连接的按钮可以跳转。':'本页为静态预览。')+'用 ← → 切换图片，按 Esc 返回。';$('notes').value=state(x).note;$('save').textContent=saved?'自动保存在本机浏览器':'无法自动保存，请导出备份';paintState();resize();$('viewport').scrollTo(0,0);document.querySelector('.stage').scrollTo(0,0);history.replaceState(null,'','#'+x.id);
+      }
+      $('spots').onclick=e=>{let id=e.target.dataset.next;if(id){trail.push(current);openPage(byId(id))}};$('undo').onclick=()=>openPage(trail.pop());$('spotsBtn').onclick=()=>{let show=$('spots').classList.toggle('show');$('spotsBtn').setAttribute('aria-pressed',show);$('spotsBtn').textContent=show?'隐藏跳转':'显示跳转'};
+      function step(delta){const q=queue.includes(current)?queue:pages;openPage(q[q.indexOf(current)+delta])}
+      $('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1);
+      function wide(on){$('detail').classList.toggle('wide',on);$('full').textContent=on?'退出全屏':'全屏';requestAnimationFrame(resize)}
+      function exitWide(){if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});wide(false)}
+      $('full').onclick=async()=>{if($('detail').classList.contains('wide'))return exitWide();wide(true);try{await $('detail').requestFullscreen()}catch{toast('已切换到大图模式')}};document.onfullscreenchange=()=>wide(!!document.fullscreenElement);
+      function closePage(){exitWide();current=null;trail=[];$('detail').hidden=true;$('home').hidden=false;history.replaceState(null,'',location.href.split('#')[0]+groupHash(scope));draw();window.scrollTo(0,scrollPos)}
+      $('back').onclick=closePage;$('raw').onclick=()=>window.open($('shot').src,'_blank','noopener');
+      $('advance').onclick=()=>{let i=queue.indexOf(current),next=[...queue.slice(i+1),...queue.slice(0,Math.max(0,i))].find(x=>!state(x).status);if(next)openPage(next);else closePage()};
+      [...$('status').children].forEach((b,i)=>b.onclick=()=>{result[current.id]={...state(current),status:i};save();paintState()});$('notes').oninput=e=>{result[current.id]={...state(current),note:e.target.value};save()};
+      document.addEventListener('keydown',e=>{if(!current||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;if(e.key==='Escape')return $('detail').classList.contains('wide')?exitWide():closePage();if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}});
+      function download(json){const notes=pages.filter(x=>state(x).status||state(x).note.trim());let content=json?JSON.stringify({format:key,reviews:result},null,2):'# Lullomi · 设计审核意见\n\n'+progress()+'\n\n'+notes.map(x=>`## ${x.id} ${x.name} · ${labels[state(x).status]}\n\n${state(x).note.trim()||'无补充意见'}\n`).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type:json?'application/json':'text/markdown;charset=utf-8'}));a.download='Lullomi-第二版审核'+(json?'备份.json':'意见.md');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+      $('export').onclick=$('report').onclick=()=>download(false);$('backup').onclick=()=>download(true);$('load').onclick=()=>$('file').click();$('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const d=JSON.parse(await file.text());if(d.format!==key)throw Error();const obj=validate(d.reviews);if(Object.keys(result).length&&!confirm('导入后会替换当前审核记录，继续吗？'))return;result=obj;save();draw();toast('已导入审核记录')}catch{toast('文件无效，请选择本图册导出的 JSON 备份。')}finally{e.target.value=''}};
+      function loadHash(){
+        if(/^#\d+$/.test(location.hash)){const x=byId(location.hash.slice(1)); if(x){if(!current)draw();openPage(x);return}}
+        scope=location.hash==='#new'?added:location.hash==='#updated'?changed:all;
+        if(current) closePage();choose(scope);
+      }
+      window.addEventListener('hashchange',loadHash);loadHash();
+    </script>
+  </body>
+</html>

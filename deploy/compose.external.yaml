@@ -1,0 +1,41 @@
+name: lullomi
+x-app: &app
+  image: ${LULLOMI_IMAGE:-lullomi-server:local}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    args:
+      PG_TOOLS_IMAGE: ${PG_TOOLS_IMAGE:-pgvector/pgvector:pg16}
+  env_file: ${LULLOMI_ENV_FILE:-.env}
+  environment:
+    LULLOMI_FILES: /srv/files
+    LULLOMI_BACKUPS: /srv/backups
+  volumes:
+    - manuscript:/srv/files
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 90s
+  security_opt: ["no-new-privileges:true"]
+services:
+  api:
+    <<: *app
+    command: ["sh", "-ec", "python manage.py migrate --noinput && exec python -m uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --no-proxy-headers --no-access-log"]
+    ports: ["127.0.0.1:${LULLOMI_HTTP_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready',timeout=4).close()"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 45s
+  worker:
+    <<: *app
+    command: ["python", "manage.py", "worker"]
+    volumes:
+      - manuscript:/srv/files
+      - backups:/srv/backups
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  manuscript: {}
+  backups: {}

@@ -1,0 +1,41 @@
+# Lullomi 原生运行配置。修改项目根目录 config.conf 后执行 ./lullomi.sh restart
+# 请单独一行写注释。值无需引号，密码中的 #、$、%、= 均按原文读取。
+
+[web]
+# Web 与 API 共用监听地址和端口，仅本机使用时保留 127.0.0.1。
+host = 127.0.0.1
+port = 8000
+allowed_hosts = 127.0.0.1,localhost
+workers = 1
+# HTTPS 设为 1。只有受信反向代理能连接应用时才开启 trust_proxy。
+secure_cookie = 0
+trust_proxy = 0
+
+[database]
+# 供应用运行使用。请在启动前手动完成数据库初始化或升级。
+# 示例：url = postgresql://db.example.com:5432/lullomi?sslmode=require
+# 账号和密码单独填写，密码直接写原文，无需 URL 编码。
+url =
+username =
+password =
+
+[storage]
+# 附件留空时按站点保存在 var/native 下。可填写绝对路径或相对项目根目录的路径。
+files =
+# 供 Worker 整站备份使用，需自行提供兼容的 pg_dump。留空时沿用已有默认备份目录，新站点默认不启用。
+backups =
+
+[security]
+# 留空时首次启动自动生成并保存在站点的 keys.json。恢复已有站点时须使用原密钥。
+secret =
+model_key =
+# 允许使用的内网模型地址，多个地址以英文逗号分隔。
+private_endpoints =
+
+[mail]
+# 可选 SMTP 发信设置。留空时不启用。
+host =
+port = 587
+user =
+password =
+from =

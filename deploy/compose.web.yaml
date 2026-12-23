@@ -1,0 +1,9 @@
+x-site: &site
+  image: ${LULLOMI_SITE_IMAGE:-lullomi-site:local}
+  build:
+    target: site
+services:
+  api:
+    <<: *site
+  worker:
+    <<: *site

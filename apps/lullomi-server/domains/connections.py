@@ -1,0 +1,366 @@
+from decimal import Decimal, InvalidOperation
+from typing import Literal
+from uuid import UUID
+
+import httpx
+from django.utils.timezone import now
+from ninja import Status
+from pydantic import Field
+
+from adapters import provider
+from common.db import (
+    Problem,
+    active,
+    actor,
+    add,
+    change,
+    encode,
+    ensure,
+    fields,
+    one,
+    replay,
+    require,
+)
+from common.web import Input, api
+
+from . import models as m
+
+
+class Connection(Input):
+    name: str = Field(min_length=1, max_length=100)
+    endpoint: str = Field(max_length=1024)
+    model_name: str = Field(min_length=1, max_length=200)
+    protocol: Literal[
+        "openai_compatible",
+        "opencode_go",
+        "openai_responses",
+        "anthropic_messages",
+        "google_generative_ai",
+        "google_interactions",
+        "google_vertex",
+        "pi_messages",
+    ] = "openai_compatible"
+    secret: str = Field("", max_length=5000, pattern=r"^[ -~]*$")
+    input_price: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=10)
+    output_price: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=10)
+    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+
+
+def profile(uid, pk):
+    p = one(m.ModelProfile, owner_id=uid, pk=pk)
+    c = one(m.ModelConnection, owner_id=uid, id=p.connection_id)
+    require(c.authorized_version == c.endpoint_version, 403, "authorization_required")
+    return c, p
+
+
+def permission(uid, project_id=None):
+    pref = active(m.AuthorPreference, owner_id=uid, feature="external_allowed").first()
+    require(not pref or pref.value_json is True, 403, "external_forbidden")
+    if project_id:
+        require(
+            active(
+                m.DataPolicy, owner_id=uid, project_id=project_id, external_allowed=True
+            ).exists(),
+            403,
+            "external_forbidden",
+            "该作品尚未授权模型外发",
+        )
+
+
+@api.post("/connections", response={201: dict})
+def create_connection(request, data: Connection):
+    uid = request.user.id
+    endpoint = data.endpoint.rstrip("/")
+    provider.address(endpoint, data.protocol, resolve=False)
+    require(data.currency or (data.input_price is None and data.output_price is None))
+    secret = provider.vault().encrypt(data.secret.encode()).decode() if data.secret else None
+    with actor(uid):
+        c = add(
+            m.ModelConnection,
+            owner_id=uid,
+            name=data.name,
+            endpoint=endpoint,
+            protocol=data.protocol,
+            secret_ref=secret,
+            authorized_version=1,
+        )
+        p = add(
+            m.ModelProfile,
+            owner_id=uid,
+            connection_id=c.id,
+            model_name=data.model_name,
+            abilities=["chat"],
+            params={},
+            input_price=data.input_price,
+            output_price=data.output_price,
+            currency=data.currency,
+        )
+        return Status(
+            201,
+            {
+                "id": c.id,
+                "model_profile_id": p.id,
+                "secret_configured": bool(secret),
+            },
+        )
+
+
+@api.get("/connections")
+def connections(request):
+    uid = request.user.id
+    return {
+        "items": [
+            fields(c, "name endpoint protocol tested_at endpoint_version authorized_version")
+            | {
+                "secret_configured": bool(c.secret_ref),
+                "profiles": [
+                    fields(p, "model_name input_price output_price currency")
+                    for p in active(m.ModelProfile, owner_id=uid, connection_id=c.id)
+                ],
+            }
+            for c in active(m.ModelConnection, owner_id=uid)
+        ],
+        "next_cursor": None,
+    }
+
+
+@api.get("/connections/{connection_id}/models")
+def connection_models(request, connection_id: UUID):
+    c = one(m.ModelConnection, owner_id=request.user.id, pk=connection_id)
+    require(c.authorized_version == c.endpoint_version, 403, "authorization_required")
+    require(c.secret_ref, 422, "model_key_missing", "请先配置此连接的密钥")
+    return {"items": provider.list_models(c)}
+
+
+class ModelListInput(Input):
+    endpoint: str = Field(max_length=1024)
+    protocol: Literal[
+        "openai_compatible",
+        "opencode_go",
+        "openai_responses",
+        "anthropic_messages",
+        "google_generative_ai",
+        "google_interactions",
+        "google_vertex",
+        "pi_messages",
+    ] = "openai_compatible"
+    secret: str = Field("", max_length=5000, pattern=r"^[ -~]*$")
+
+
+@api.post("/connections/models")
+def connection_models_preview(request, data: ModelListInput):
+    return {"items": provider.list_models_for_config(data.endpoint, data.protocol, data.secret)}
+
+
+class AddProfile(Input):
+    model_name: str = Field(min_length=1, max_length=200)
+    input_price: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=10)
+    output_price: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=10)
+    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+
+
+@api.post("/connections/{connection_id}/profiles", response={201: dict})
+def add_profile(request, connection_id: UUID, data: AddProfile):
+    uid = request.user.id
+    require(data.currency or (data.input_price is None and data.output_price is None))
+    with actor(uid):
+        c = ensure(
+            active(m.ModelConnection, owner_id=uid, id=connection_id).select_for_update().first()
+        )
+        require(c.authorized_version == c.endpoint_version, 403, "authorization_required")
+
+        def create():
+            existing = active(
+                m.ModelProfile, owner_id=uid, connection_id=c.id, model_name=data.model_name
+            ).first()
+            if existing:
+                return {"id": existing.id, "model_profile_id": existing.id, "existing": True}
+            p = add(
+                m.ModelProfile,
+                owner_id=uid,
+                connection_id=c.id,
+                model_name=data.model_name,
+                abilities=["chat"],
+                params={},
+                input_price=data.input_price,
+                output_price=data.output_price,
+                currency=data.currency,
+            )
+            return {"id": p.id, "model_profile_id": p.id, "existing": False}
+
+        return Status(201, replay(request, data.model_dump(), create))
+
+
+@api.delete("/connections/{connection_id}")
+def delete_connection(request, connection_id: UUID):
+    with actor(request.user.id):
+        change(
+            one(m.ModelConnection, owner_id=request.user.id, pk=connection_id),
+            is_deleted=True,
+            secret_ref=None,
+            authorized_version=None,
+        )
+    return {"ok": True}
+
+
+def metering(p, usage):
+    # 服务商的用量字段只作参考，缺失或异常不影响写作结果。
+    usage = usage if isinstance(usage, dict) else {}
+
+    def tokens(key):
+        v = usage.get(key)
+        return v if type(v) is int and 0 <= v < 2**63 else None
+
+    ins = tokens("prompt_tokens")
+    outs = tokens("completion_tokens")
+    result = {
+        "input_tokens": ins,
+        "output_tokens": outs,
+        "amount": None,
+        "currency": None,
+        "basis": "unknown",
+    }
+    currency = usage.get("currency")
+    if (
+        isinstance(currency, str)
+        and currency.isascii()
+        and len(currency) == 3
+        and currency.isalpha()
+    ):
+        try:
+            amount = Decimal(str(usage.get("cost")))
+            if amount.is_finite() and 0 <= amount < 10**14:
+                return result | {
+                    "amount": amount.quantize(Decimal("0.0000000001")),
+                    "currency": currency.upper(),
+                    "basis": "provider",
+                }
+        except InvalidOperation:
+            pass
+    if None not in (ins, outs, p.input_price, p.output_price, p.currency):
+        amount = (ins * p.input_price + outs * p.output_price) / 1000000
+        if 0 <= amount < 10**14:
+            result.update(
+                amount=amount.quantize(Decimal("0.0000000001")),
+                currency=p.currency,
+                basis="estimated",
+            )
+    return result
+
+
+@api.post("/connections/{connection_id}/test")
+def test_connection(request, connection_id: UUID):
+    uid = request.user.id
+    permission(uid)
+    c, p = profile(uid, one(m.ModelProfile, owner_id=uid, connection_id=connection_id).id)
+    provider.address(c.endpoint, c.protocol)
+    # 连接测试独立于作品。先提交一次性回执，再进行网络请求。未拿到结果时禁止自动重发。
+    pending = {"status": "uncertain", "model_profile_id": str(p.id), **metering(p, {})}
+    with actor(uid):
+        receipt = replay(request, [c.endpoint_version, p.id, p.lock_version], lambda: pending)
+        if receipt is pending:
+            row = one(
+                m.IdempotencyRecord,
+                owner_id=uid,
+                action="POST:" + request.path,
+                request_key=request.headers["Idempotency-Key"],
+            )
+    if receipt is pending:
+        try:
+            permission(uid)
+            require(
+                profile(uid, p.id)[0].endpoint_version == c.endpoint_version, 409, "target_changed"
+            )
+            output, usage = provider.complete(c, p, "请回复 OK", lambda x: None)
+            receipt = receipt | metering(p, usage) | {"status": "completed" if output else "failed"}
+        except (OSError, ValueError, httpx.HTTPError, KeyError, IndexError, EOFError, TypeError):
+            receipt = receipt | {"status": "uncertain"}
+        except Problem as exc:
+            receipt = receipt | {"status": "failed", "error": exc.code, "http": exc.status}
+        with actor(uid):
+            change(row, result_ref=encode(receipt))
+            if receipt["status"] == "completed":
+                active(
+                    m.ModelConnection, id=c.id, owner_id=uid, endpoint_version=c.endpoint_version
+                ).update(tested_at=now())
+    require(
+        receipt["status"] == "completed",
+        receipt.get("http", 502),
+        receipt.get("error", "model_error"),
+        "测试未完成",
+    )
+    return {"ok": True}
+
+
+class Target(Input):
+    endpoint: str = Field(max_length=1024)
+    endpoint_version: int
+    protocol: (
+        Literal[
+            "openai_compatible",
+            "opencode_go",
+            "openai_responses",
+            "anthropic_messages",
+            "google_generative_ai",
+            "google_interactions",
+            "google_vertex",
+            "pi_messages",
+        ]
+        | None
+    ) = None
+
+
+class UpdateTarget(Input):
+    endpoint: str = Field(max_length=1024)
+    lock_version: int
+    secret: str = Field("", max_length=5000, pattern=r"^[ -~]*$")
+    protocol: (
+        Literal[
+            "openai_compatible",
+            "opencode_go",
+            "openai_responses",
+            "anthropic_messages",
+            "google_generative_ai",
+            "google_interactions",
+            "google_vertex",
+            "pi_messages",
+        ]
+        | None
+    ) = None
+
+
+@api.patch("/connections/{connection_id}")
+def replace_target(request, connection_id: UUID, data: UpdateTarget):
+    endpoint = data.endpoint.rstrip("/")
+    with actor(request.user.id):
+        c = one(m.ModelConnection, owner_id=request.user.id, id=connection_id)
+        require(c.lock_version == data.lock_version, 409, "version_conflict")
+        protocol = data.protocol or c.protocol or "openai_compatible"
+        provider.address(endpoint, protocol, resolve=False)
+        secret = provider.vault().encrypt(data.secret.encode()).decode() if data.secret else None
+        change(
+            c,
+            endpoint=endpoint,
+            protocol=protocol,
+            endpoint_version=c.endpoint_version + 1,
+            secret_ref=secret,
+            authorized_version=None,
+            tested_at=None,
+        )
+        return fields(c, "endpoint protocol endpoint_version authorized_version")
+
+
+@api.post("/connections/{connection_id}/authorize")
+def authorize_target(request, connection_id: UUID, data: Target):
+    c = one(m.ModelConnection, owner_id=request.user.id, id=connection_id)
+    require(
+        c.endpoint == data.endpoint
+        and c.endpoint_version == data.endpoint_version
+        and (data.protocol is None or c.protocol == data.protocol),
+        409,
+        "target_changed",
+    )
+    provider.address(c.endpoint, c.protocol)
+    with actor(request.user.id):
+        change(c, authorized_version=c.endpoint_version)
+        return fields(c, "endpoint protocol endpoint_version authorized_version")

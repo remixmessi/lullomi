@@ -1,0 +1,19 @@
+[project]
+name = "lullomi-server"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "django>=5.2.12,<5.3", "django-ninja>=1.4,<2", "pydantic>=2.11,<3",
+  "psycopg[binary]>=3.2,<4", "uvicorn>=0.35,<1", "httpx>=0.28,<1",
+  "cryptography>=45", "jinja2>=3.1.6", "pypdf>=6", "defusedxml>=0.7", "pillow>=12.3,<13"
+]
+[dependency-groups]
+dev = ["pytest>=8", "pytest-django>=4.11", "ruff>=0.12", "pyyaml>=6"]
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.test_settings"
+pythonpath = ["."]
+testpaths = ["tests"]
+[tool.ruff]
+line-length = 100
+[tool.ruff.lint.per-file-ignores]
+"domains/migrations/*.py" = ["RUF012"]

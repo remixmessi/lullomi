@@ -1,0 +1,31 @@
+name: lullomi
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${PGDATABASE:?set PGDATABASE}
+      POSTGRES_USER: ${PGUSER:?set PGUSER}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?set PGPASSWORD}
+    volumes:
+      - database:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  api:
+    extends:
+      file: compose.external.yaml
+      service: api
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    extends:
+      file: compose.external.yaml
+      service: worker
+volumes:
+  database: {}
+  manuscript: {}
+  backups: {}

@@ -1,0 +1,646 @@
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from adapters import provider
+from common.db import Problem
+
+ENDPOINT = "http://127.0.0.1:8123/v1"
+MODEL = "demo-model"
+
+
+def model_connection(settings, protocol):
+    if protocol == "anthropic_messages":
+        endpoint = "http://127.0.0.1:8123"
+    elif protocol == "google_interactions":
+        endpoint = "http://127.0.0.1:8123/v1beta"
+    else:
+        endpoint = ENDPOINT
+    if protocol == "google_vertex":
+        endpoint = "http://127.0.0.1:8123/v1"
+    settings.MODEL_KEY = Fernet.generate_key().decode()
+    settings.MODEL_ENDPOINTS = (endpoint,)
+    secret = Fernet(settings.MODEL_KEY.encode()).encrypt(b"synthetic-secret").decode()
+    return (
+        SimpleNamespace(endpoint=endpoint, protocol=protocol, secret_ref=secret),
+        SimpleNamespace(model_name=MODEL),
+    )
+
+
+def run_stream(monkeypatch, settings, protocol, events, prompt="hello", session_id=None):
+    conn, profile = model_connection(settings, protocol)
+    captured = {}
+    real_client = httpx.Client
+
+    def serve(request):
+        captured["request"] = request
+        return httpx.Response(
+            200,
+            text="\n".join("data: " + json.dumps(event) for event in events),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    monkeypatch.setattr(
+        provider.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs),
+    )
+    deltas = []
+    result = provider.complete(conn, profile, prompt, deltas.append, session_id=session_id)
+    return result, captured["request"], deltas
+
+
+@pytest.mark.parametrize(
+    ("protocol", "path", "auth"),
+    [
+        ("openai_compatible", "/v1/chat/completions", ("authorization", "Bearer synthetic-secret")),
+        ("opencode_go", "/v1/chat/completions", ("authorization", "Bearer synthetic-secret")),
+        ("openai_responses", "/v1/responses", ("authorization", "Bearer synthetic-secret")),
+        ("anthropic_messages", "/v1/messages", ("x-api-key", "synthetic-secret")),
+        ("google_interactions", "/v1beta/interactions", ("x-goog-api-key", "synthetic-secret")),
+        ("pi_messages", "/v1/messages", ("authorization", "Bearer synthetic-secret")),
+        (
+            "google_generative_ai",
+            "/v1/models/demo-model:streamGenerateContent",
+            ("x-goog-api-key", "synthetic-secret"),
+        ),
+        (
+            "google_vertex",
+            "/v1/publishers/google/models/demo-model:streamGenerateContent",
+            ("x-goog-api-key", "synthetic-secret"),
+        ),
+    ],
+)
+def test_protocol_routes_authentication_and_request_shape(
+    protocol, path, auth, settings, monkeypatch
+):
+    events = {
+        "openai_compatible": [{"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]}],
+        "opencode_go": [{"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]}],
+        "openai_responses": [
+            {"type": "response.output_text.delta", "delta": "OK"},
+            {"type": "response.completed", "response": {"status": "completed"}},
+        ],
+        "anthropic_messages": [
+            {"type": "message_start", "message": {"usage": {"input_tokens": 1}}},
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": "OK"},
+            },
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+            {"type": "message_stop"},
+        ],
+        "pi_messages": [
+            {"type": "start"},
+            {"type": "text_start", "contentIndex": 0},
+            {"type": "text_delta", "contentIndex": 0, "delta": "OK"},
+            {"type": "text_end", "contentIndex": 0, "content": "OK"},
+            {
+                "type": "done",
+                "reason": "stop",
+                "usage": {"input": 3, "output": 1},
+            },
+        ],
+        "google_generative_ai": [
+            {
+                "candidates": [
+                    {
+                        "index": 0,
+                        "content": {"parts": [{"text": "OK"}]},
+                        "finishReason": "STOP",
+                    }
+                ]
+            }
+        ],
+        "google_vertex": [
+            {
+                "candidates": [
+                    {
+                        "index": 0,
+                        "content": {"parts": [{"text": "OK"}]},
+                        "finishReason": "STOP",
+                    }
+                ]
+            }
+        ],
+        "google_interactions": [
+            {
+                "event_type": "interaction.created",
+                "interaction": {"id": "int_1", "model": MODEL},
+            },
+            {"event_type": "step.delta", "delta": {"type": "text", "text": "OK"}},
+            {
+                "event_type": "interaction.completed",
+                "interaction": {
+                    "status": "completed",
+                    "usage": {"total_input_tokens": 3, "total_output_tokens": 1},
+                },
+            },
+        ],
+    }[protocol]
+    result, request, deltas = run_stream(monkeypatch, settings, protocol, events)
+
+    assert result[0] == "OK" and deltas == ["OK"]
+    assert request.url.path == path
+    assert request.headers[auth[0]] == auth[1]
+    if protocol in ("google_generative_ai", "google_interactions", "google_vertex"):
+        assert request.url.query == b"alt=sse"
+    if protocol == "google_interactions":
+        assert request.headers["api-revision"] == "2026-05-20"
+    if protocol == "opencode_go":
+        assert request.headers["x-opencode-client"] == "lullomi"
+        assert request.headers["user-agent"] == "lullomi/0.1.0"
+        assert request.headers["x-opencode-session"]
+    body = json.loads(request.content)
+    if protocol in ("openai_compatible", "opencode_go"):
+        assert body["model"] == MODEL and body["messages"] == [{"role": "user", "content": "hello"}]
+    elif protocol == "openai_responses":
+        assert body["model"] == MODEL and body["input"][0]["type"] == "message"
+    elif protocol == "anthropic_messages":
+        assert body["model"] == MODEL and body["max_tokens"] == 4096
+        assert request.headers["anthropic-version"] == "2023-06-01"
+    elif protocol in ("google_generative_ai", "google_vertex"):
+        assert body["contents"][0]["parts"] == [{"text": "hello"}]
+        assert request.url.query == b"alt=sse"
+    elif protocol == "google_interactions":
+        assert body["model"] == MODEL and body["store"] is False and body["stream"] is True
+        assert body["input"] == [
+            {"type": "user_input", "content": [{"type": "text", "text": "hello"}]}
+        ]
+        assert result[1] == {"prompt_tokens": 3, "completion_tokens": 1}
+    else:
+        assert body["model"] == MODEL
+        assert body["context"]["messages"][0]["role"] == "user"
+        assert body["options"] == {}
+        assert result[1] == {"prompt_tokens": 3, "completion_tokens": 1}
+
+
+def test_opencode_uses_task_session_id(settings, monkeypatch):
+    _, request, _ = run_stream(
+        monkeypatch,
+        settings,
+        "opencode_go",
+        [{"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]}],
+        session_id="task-session-1",
+    )
+    assert request.headers["x-opencode-session"] == "task-session-1"
+
+
+def test_google_interactions_step_start_model_output_is_text(settings, monkeypatch):
+    result, _, deltas = run_stream(
+        monkeypatch,
+        settings,
+        "google_interactions",
+        [
+            {
+                "event_type": "step.start",
+                "step": {
+                    "type": "model_output",
+                    "content": [{"type": "text", "text": "来自 step.start"}],
+                },
+            },
+            {
+                "event_type": "interaction.completed",
+                "interaction": {"status": "completed"},
+            },
+        ],
+    )
+
+    assert result == ("来自 step.start", {})
+    assert deltas == ["来自 step.start"]
+
+
+def test_google_vertex_uses_express_mode_endpoint(settings, monkeypatch):
+    _, request, _ = run_stream(
+        monkeypatch,
+        settings,
+        "google_vertex",
+        [{"candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}]}],
+    )
+    assert request.url.host == "127.0.0.1"
+    assert request.url.path == "/v1/publishers/google/models/demo-model:streamGenerateContent"
+
+
+@pytest.mark.parametrize(
+    "protocol",
+    [
+        "openai_compatible",
+        "opencode_go",
+        "openai_responses",
+        "anthropic_messages",
+        "google_generative_ai",
+        "google_interactions",
+        "google_vertex",
+        "pi_messages",
+    ],
+)
+def test_protocol_stream_tool_calls(protocol, settings, monkeypatch):
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "search_notes",
+            "description": "search",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = provider.ChatRequest([{"role": "user", "content": "find"}], [tool])
+    if protocol in ("openai_compatible", "opencode_go"):
+        events = [
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {"name": "search_notes", "arguments": '{"q":"灯"}'},
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            }
+        ]
+    elif protocol == "openai_responses":
+        events = [
+            {
+                "type": "response.output_item.added",
+                "output_index": 0,
+                "item": {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "search_notes",
+                    "arguments": "",
+                },
+            },
+            {
+                "type": "response.function_call_arguments.delta",
+                "output_index": 0,
+                "item_id": "fc_1",
+                "delta": '{"q":',
+            },
+            {
+                "type": "response.function_call_arguments.done",
+                "output_index": 0,
+                "item_id": "fc_1",
+                "arguments": '{"q":"灯"}',
+            },
+            {
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "search_notes",
+                            "arguments": '{"q":"灯"}',
+                        }
+                    ],
+                },
+            },
+        ]
+    elif protocol == "anthropic_messages":
+        events = [
+            {"type": "message_start", "message": {"usage": {"input_tokens": 2}}},
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "tool_use", "id": "call_1", "name": "search_notes"},
+            },
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": '{"q":"灯"}'},
+            },
+            {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+            {"type": "message_stop"},
+        ]
+    elif protocol in ("google_generative_ai", "google_vertex"):
+        events = [
+            {
+                "candidates": [
+                    {
+                        "index": 0,
+                        "content": {
+                            "parts": [
+                                {"functionCall": {"name": "search_notes", "args": {"q": "灯"}}},
+                                {"functionCall": {"name": "search_notes", "args": {"q": "雾"}}},
+                            ]
+                        },
+                        "finishReason": "FUNCTION_CALL",
+                    }
+                ]
+            }
+        ]
+    elif protocol == "google_interactions":
+        events = [
+            {
+                "event_type": "step.start",
+                "step": {
+                    "type": "function_call",
+                    "id": "call_1",
+                    "name": "search_notes",
+                    "arguments": {},
+                },
+            },
+            {
+                "event_type": "step.delta",
+                "step_id": "call_1",
+                "delta": {"type": "arguments_delta", "arguments": '{"q":"灯"}'},
+            },
+            {
+                "event_type": "interaction.completed",
+                "interaction": {"status": "requires_action"},
+            },
+        ]
+    else:
+        events = [
+            {"type": "start"},
+            {
+                "type": "toolcall_start",
+                "contentIndex": 0,
+                "id": "call_1",
+                "toolName": "search_notes",
+            },
+            {
+                "type": "toolcall_delta",
+                "contentIndex": 0,
+                "delta": '{"q":"灯"}',
+            },
+            {
+                "type": "toolcall_end",
+                "contentIndex": 0,
+                "toolCall": {
+                    "type": "toolCall",
+                    "id": "call_1",
+                    "name": "search_notes",
+                    "arguments": {"q": "灯"},
+                },
+            },
+            {
+                "type": "done",
+                "reason": "toolUse",
+                "usage": {"input": 2, "output": 3},
+            },
+        ]
+    result, request, _ = run_stream(monkeypatch, settings, protocol, events, prompt)
+
+    assert isinstance(result[0], provider.ToolBatch)
+    calls = result[0].calls
+    assert len(calls) == (2 if protocol in ("google_generative_ai", "google_vertex") else 1)
+    assert calls[0]["function"]["name"] == "search_notes"
+    assert json.loads(calls[0]["function"]["arguments"])["q"] in {"灯", "雾"}
+    body = json.loads(request.content)
+    if protocol == "pi_messages":
+        assert body["context"]["messages"][0]["toolsAdded"][0] == {
+            "name": "search_notes",
+            "description": "search",
+            "parameters": {"type": "object", "properties": {}},
+        }
+        assert body["options"] == {"toolChoice": "auto"}
+    elif protocol == "google_interactions":
+        assert body["tools"] == [
+            {
+                "type": "function",
+                "name": "search_notes",
+                "description": "search",
+                "parameters": {"type": "object", "properties": {}},
+            }
+        ]
+        assert body["generation_config"] == {
+            "tool_choice": "auto",
+            "stream_function_call_arguments": True,
+        }
+        assert body["input"][0] == {
+            "type": "user_input",
+            "content": [{"type": "text", "text": "find"}],
+        }
+    else:
+        assert body.get("tools")
+
+
+@pytest.mark.parametrize(
+    "protocol",
+    [
+        "openai_compatible",
+        "opencode_go",
+        "openai_responses",
+        "anthropic_messages",
+        "google_generative_ai",
+        "google_interactions",
+        "google_vertex",
+        "pi_messages",
+    ],
+)
+def test_protocol_4xx_is_model_error(protocol, settings, monkeypatch):
+    conn, profile = model_connection(settings, protocol)
+    real_client = httpx.Client
+
+    def serve(request):
+        return httpx.Response(429, json={"error": {"message": "rate limited"}})
+
+    monkeypatch.setattr(
+        provider.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs),
+    )
+    with pytest.raises(Problem) as caught:
+        provider.complete(conn, profile, "hello", lambda _: None)
+    assert (caught.value.status, caught.value.code) == (502, "model_error")
+
+
+@pytest.mark.parametrize(
+    "protocol",
+    [
+        "openai_compatible",
+        "opencode_go",
+        "openai_responses",
+        "anthropic_messages",
+        "google_generative_ai",
+        "google_interactions",
+        "google_vertex",
+        "pi_messages",
+    ],
+)
+def test_protocol_stream_interrupt_is_uncertain(protocol, settings, monkeypatch):
+    events = {
+        "openai_compatible": [{"choices": [{"delta": {"content": "partial"}}]}],
+        "opencode_go": [{"choices": [{"delta": {"content": "partial"}}]}],
+        "openai_responses": [{"type": "response.output_text.delta", "delta": "partial"}],
+        "anthropic_messages": [{"type": "message_start", "message": {"usage": {}}}],
+        "google_generative_ai": [
+            {"candidates": [{"index": 0, "content": {"parts": [{"text": "partial"}]}}]}
+        ],
+        "google_interactions": [
+            {"event_type": "step.delta", "delta": {"type": "text", "text": "partial"}}
+        ],
+        "google_vertex": [
+            {"candidates": [{"index": 0, "content": {"parts": [{"text": "partial"}]}}]}
+        ],
+        "pi_messages": [
+            {"type": "start"},
+            {"type": "text_start", "contentIndex": 0},
+            {"type": "text_delta", "contentIndex": 0, "delta": "partial"},
+        ],
+    }[protocol]
+    with pytest.raises(EOFError):
+        run_stream(monkeypatch, settings, protocol, events)
+
+
+@pytest.mark.parametrize("protocol", ["google_interactions", "google_vertex"])
+def test_protocol_non_stream_response(protocol, settings, monkeypatch):
+    conn, profile = model_connection(settings, protocol)
+    real_client = httpx.Client
+    response_body = (
+        {
+            "interaction": {
+                "status": "completed",
+                "steps": [
+                    {
+                        "type": "model_output",
+                        "content": [{"type": "text", "text": "OK"}],
+                    }
+                ],
+                "usage": {"total_input_tokens": 3, "total_output_tokens": 1},
+            }
+        }
+        if protocol == "google_interactions"
+        else {
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": "OK"}]},
+                    "finishReason": "STOP",
+                }
+            ],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1},
+        }
+    )
+
+    def serve(request):
+        return httpx.Response(200, json=response_body)
+
+    monkeypatch.setattr(
+        provider.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs),
+    )
+    result, usage = provider.complete(conn, profile, "hello", lambda _: None)
+
+    assert result == "OK"
+    assert usage == {"prompt_tokens": 3, "completion_tokens": 1}
+
+
+def test_google_interactions_serializes_tool_history(settings, monkeypatch):
+    prompt = provider.ChatRequest(
+        [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "search_notes",
+                            "arguments": '{"q":"灯"}',
+                        },
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": "Found note"},
+        ],
+        [],
+    )
+    _, request, _ = run_stream(
+        monkeypatch,
+        settings,
+        "google_interactions",
+        [
+            {
+                "event_type": "interaction.completed",
+                "interaction": {"status": "completed"},
+            }
+        ],
+        prompt,
+    )
+
+    body = json.loads(request.content)
+    assert body["input"] == [
+        {
+            "type": "function_call",
+            "id": "call_1",
+            "name": "search_notes",
+            "arguments": {"q": "灯"},
+        },
+        {
+            "type": "function_result",
+            "call_id": "call_1",
+            "name": "search_notes",
+            "result": [{"type": "text", "text": "Found note"}],
+            "is_error": False,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("protocol", "path", "auth_header"),
+    [
+        ("openai_compatible", "/v1/models", "authorization"),
+        ("anthropic_messages", "/v1/models", "x-api-key"),
+        ("google_generative_ai", "/v1/models", "x-goog-api-key"),
+        ("google_vertex", "/v1/publishers/google/models", "x-goog-api-key"),
+    ],
+)
+def test_model_list_route_auth_and_normalization(
+    protocol, path, auth_header, settings, monkeypatch
+):
+    conn, _ = model_connection(settings, protocol)
+    captured = {}
+    real_client = httpx.Client
+
+    def serve(request):
+        captured["request"] = request
+        return httpx.Response(
+            200, json={"data": [{"id": "model-a"}, {"id": "model-b", "name": "Model B"}]}
+        )
+
+    monkeypatch.setattr(
+        provider.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs),
+    )
+
+    models = provider.list_models(conn)
+
+    assert captured["request"].method == "GET"
+    assert captured["request"].url.path == path
+    assert captured["request"].headers[auth_header]
+    assert models == [
+        {"id": "model-a", "name": "model-a"},
+        {"id": "model-b", "name": "model-b"},
+    ]
+
+
+def test_model_list_rejects_unsupported_pi_protocol(settings):
+    conn, _ = model_connection(settings, "pi_messages")
+    with pytest.raises(Problem, match="model_list_unsupported"):
+        provider.list_models(conn)
+
+
+def test_pi_messages_rejects_error_done_reason(settings, monkeypatch):
+    with pytest.raises(Problem) as caught:
+        run_stream(
+            monkeypatch,
+            settings,
+            "pi_messages",
+            [{"type": "start"}, {"type": "done", "reason": "error"}],
+        )
+    assert caught.value.code == "incomplete_response"

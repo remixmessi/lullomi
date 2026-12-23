@@ -1,0 +1,11 @@
+{
+  "name": "lullomi-ui-prototype",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs && python3 album.py"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1",
+    "lucide-static": "1.94.0"
+  }
+}
