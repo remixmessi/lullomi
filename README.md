@@ -48,9 +48,36 @@ export PGHOST=db.example.com PGPORT=5432 PGDATABASE=lullomi PGUSER=lullomi
 export PGSSLMODE=prefer
 ~~~
 
+#### 全新库手动执行 SQL
+
+**原生部署推荐直接执行 [全量建库 SQL](sql/01-lullomi-schema.sql)。** 脚本一次初始化专用空库，对应当前业务迁移 `domains.0004_agent_definition`，包含业务表、Django 框架表、索引、约束、触发器，以及系统服务身份和默认站点策略。请用数据库所有者连接，目标库须保留默认的 `public` schema。从仓库根目录执行，先核对连接目标。
+
+~~~sh
+psql -X -c '\conninfo'
+psql -X -v ON_ERROR_STOP=1 -f sql/01-lullomi-schema.sql
+~~~
+
+脚本在一个事务中完成初始化。执行失败会回滚，修正原因并确认目标库仍为空后即可重试。已初始化的库会拒绝再次执行。
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 -c "
+  SELECT (SELECT count(*) FROM pg_tables WHERE schemaname = 'lullomi') AS business_tables,
+         (SELECT count(*) FROM pg_tables WHERE schemaname = 'public') AS framework_tables,
+         (SELECT count(*) FROM lullomi.account WHERE username = '_worker') AS worker_accounts,
+         (SELECT count(*) FROM lullomi.site_policy) AS site_policies,
+         (SELECT count(*) FROM public.django_session) AS sessions,
+         (SELECT count(*) FROM lullomi.rate_limit_bucket) AS rate_limit_entries,
+         (SELECT count(*) FROM lullomi.agent_definition) AS agent_definitions;
+"
+~~~
+
+全新库预期有 `101` 张业务表、`6` 张框架表、`1` 个服务账号和 `1` 条站点策略。会话、限流记录和智能体定义均为 `0`。核对后即可启动整站。
+
+手动初始化的库保留空的 Django 迁移记录表，后续按版本说明执行增量 SQL。[数据库设计与约束验证](doc/03-数据库详细设计.md#8-设计验证与后续迁移)
+
 #### 使用 Django 迁移
 
-从仓库根目录运行以下命令。示例为本次管理命令临时生成 `LULLOMI_SECRET`。`migrate` 会创建框架表、业务表和初始数据，并登记迁移记录。最后一条命令应显示没有待执行的迁移。[后端运行说明](apps/lullomi-server/README.md#检查与启动)
+**备选方式。** 如果希望由 Django 管理迁移记录，从仓库根目录运行以下命令。`migrate` 会创建表、写入初始数据并登记迁移记录。最后一条命令应显示没有待执行的迁移。默认 Compose 部署由容器入口自动执行迁移。[后端运行说明](apps/lullomi-server/README.md#检查与启动)
 
 ~~~sh
 (
@@ -63,77 +90,7 @@ export PGSSLMODE=prefer
 )
 ~~~
 
-#### 全新库手动执行 SQL
-
-以下命令适用于当前版本的原生部署，对应业务结构 `domains.0003_review_controls`。在仓库根目录用 `psql` 确认连接目标，再按编号逐条执行。每步成功后才继续下一步。
-
-~~~sh
-psql -X -c '\conninfo'
-~~~
-
-##### 1. 执行建表 SQL
-
-先创建 `lullomi` schema、业务表、索引和触发器。[schema_v1.sql](apps/lullomi-server/domains/migrations/schema_v1.sql)
-
-~~~sh
-psql -X -v ON_ERROR_STOP=1 --single-transaction \
-  -f apps/lullomi-server/domains/migrations/schema_v1.sql
-~~~
-
-##### 2. 初始化服务账号、站点策略和登录会话表
-
-~~~sh
-psql -X -v ON_ERROR_STOP=1 --single-transaction -f - <<'SQL'
-SET LOCAL lullomi.actor_id = '00000000-0000-4000-8000-000000000001';
-INSERT INTO lullomi.account (id, username, display_name, account_kind)
-VALUES ('00000000-0000-4000-8000-000000000001', '_worker', '系统', 'service');
-INSERT INTO lullomi.site_policy
-    (site_name, registration_mode, resource_profile, upload_bytes, storage_bytes, worker_limit, retention)
-VALUES ('Lullomi', 'open', 'B', 33554432, 1073741824, 2, '{"daily":14,"weekly":8,"monthly":6}');
-
-CREATE TABLE public.django_session (
-    session_key varchar(40) PRIMARY KEY,
-    session_data text NOT NULL,
-    expire_date timestamptz NOT NULL
-);
-CREATE INDEX django_session_expire_date_idx ON public.django_session (expire_date);
-SQL
-~~~
-
-##### 3. 执行认证限流 SQL
-
-创建注册和登录使用的限流表及索引。[04-认证限流桶-执行.sql](doc/数据库设计/04-认证限流桶-执行.sql)
-
-~~~sh
-psql -X -v ON_ERROR_STOP=1 -f 'doc/数据库设计/04-认证限流桶-执行.sql'
-~~~
-
-##### 4. 补齐限流审计和任务轮转索引
-
-[05-限流审计与任务轮转-执行.sql](doc/数据库设计/05-限流审计与任务轮转-执行.sql) 要求已有第 3 步的三列限流表。已执行 04 的手动库只需执行一次 05。若已经完成，跳过本步。
-
-~~~sh
-psql -X -v ON_ERROR_STOP=1 -f 'doc/数据库设计/05-限流审计与任务轮转-执行.sql'
-~~~
-
-##### 5. 核对初始化结果
-
-全新库预期服务账号和站点策略各 `1` 条，登录会话和限流记录各 `0` 条。升级已有库时应保留原有会话和计数。
-
-~~~sh
-psql -X -v ON_ERROR_STOP=1 -c "
-  SELECT (SELECT count(*) FROM lullomi.account WHERE username = '_worker') AS worker_accounts,
-         (SELECT count(*) FROM lullomi.site_policy) AS site_policies,
-         (SELECT count(*) FROM public.django_session) AS sessions,
-         (SELECT count(*) FROM lullomi.rate_limit_bucket) AS rate_limit_entries;
-"
-~~~
-
-前四步各自提交事务。某步报错时，确认该步未提交并修复错误后，从该步继续。核对通过后再启动整站。手动初始化的库后续按版本说明应用 SQL，不登记 Django 迁移历史。
-
-`01-建表设计.sql` 用于独立设计库的约束对照。[数据库设计与验证](doc/03-数据库详细设计.md#8-设计验证与后续迁移)
-
-**已有站点升级。** 先停机、备份并校验，再按当前数据库的管理方式应用目标版本的变更。[已有站点升级流程](deploy/README.md#用脚本更新已有站点)
+**已有站点升级。** 先停机、备份并校验，再按当前数据库的管理方式应用目标版本的增量变更。已经完成 `0003` 的手动库可按 [06 智能体拆分 SQL](doc/数据库设计/06-智能体主表拆分-执行.sql) 升级到当前版本。[已有站点升级流程](deploy/README.md#用脚本更新已有站点)
 
 ### 整站启动
 
