@@ -227,6 +227,33 @@ def preview_file(j, lock=False):
     return obj
 
 
+# 先注册固定路径，避免 cancel-empty 被解析为任务 ID。
+@api.delete(
+    P + "/imports/cancel-empty",
+    response={200: dict},
+    operation_id="domains_api_cancel_empty_import_project",
+)
+def cancel_empty_import_project(request, project_id: UUID):
+    """取消尚未创建预览任务的新书导入，锁内复核作品仍为空。"""
+    from .trash import transition
+
+    uid = request.user.id
+    with actor(uid):
+        p = one(m.Project, owner_id=uid, id=project_id)
+        require(request.headers.get("If-Match") == f'"{p.lock_version}"', 412, "version_conflict")
+        b = branch(uid, project_id, p.main_branch_id, lock=True)
+        p.refresh_from_db()
+        require(request.headers.get("If-Match") == f'"{p.lock_version}"', 412, "version_conflict")
+        require(
+            s.empty_project(b, excluding_preview=None),
+            409,
+            "project_changed",
+            "作品已有内容，请保留作品并仅取消导入。",
+        )
+        transition(request, m.Project, project_id, "delete")
+    return {"status": "ok"}
+
+
 @api.delete(P + "/imports/{job_id}")
 def cancel_import(request, project_id: UUID, job_id: UUID, discard_empty: bool = False):
     from .trash import transition
