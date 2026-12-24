@@ -5,6 +5,7 @@ import json
 import socket
 import time
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
@@ -526,6 +527,41 @@ def _merge_usage(protocol: str, current: dict, value: dict | None) -> dict:
     return current | {key: item for key, item in converted.items() if item is not None}
 
 
+_USAGE_CONTAINERS = {
+    "openai_responses": "response",
+    "anthropic_messages": "message",
+    "google_interactions": "interaction",
+}
+
+
+def _merge_layered_usage(protocol: str, current: dict, frame: dict) -> None:
+    nested = frame.get(_USAGE_CONTAINERS[protocol])
+    inner = nested.get("usage") if isinstance(nested, dict) else None
+    # 先合并外层，内层只覆盖实际返回的有效字段。
+    for value in (frame.get("usage"), inner):
+        if not isinstance(value, dict):
+            continue
+        for key, tokens in _usage(protocol, value).items():
+            if type(tokens) is int and 0 <= tokens < 2**63:
+                current[key] = tokens
+        currency = value.get("currency")
+        if (
+            isinstance(currency, str)
+            and currency.isascii()
+            and len(currency) == 3
+            and currency.isalpha()
+        ):
+            current["currency"] = currency
+        cost = value.get("cost")
+        if type(cost) in (int, float, str):
+            try:
+                amount = Decimal(str(cost))
+            except InvalidOperation:
+                continue
+            if amount.is_finite() and 0 <= amount < 10**14:
+                current["cost"] = cost
+
+
 def _response_call(item: dict, index: int) -> dict | None:
     if item.get("type") != "function_call":
         return None
@@ -664,6 +700,8 @@ def complete(
             result = json.loads(resp.read())
             if result.get("error") is not None:
                 raise ModelOutcomeUnknown
+            if protocol in _USAGE_CONTAINERS:
+                _merge_layered_usage(protocol, usage, result)
             if protocol in ("openai_compatible", "opencode_go"):
                 choice = result["choices"][0]
                 message = choice["message"]
@@ -686,7 +724,6 @@ def complete(
                     for index, item in enumerate(response.get("output", []))
                     if (call := _response_call(item, index)) is not None
                 ]
-                usage = _merge_usage(protocol, usage, response.get("usage"))
             elif protocol == "anthropic_messages":
                 finish = result.get("stop_reason")
                 out = "".join(
@@ -706,7 +743,6 @@ def complete(
                     for item in result.get("content", [])
                     if item.get("type") == "tool_use"
                 ]
-                usage = _merge_usage(protocol, usage, result.get("usage"))
             elif protocol == "pi_messages":
                 finish = result.get("reason")
                 out = "".join(
@@ -767,7 +803,6 @@ def complete(
                     finish = "toolUse" if calls else "stop"
                 else:
                     finish = status
-                usage = _merge_usage(protocol, usage, interaction.get("usage"))
             else:
                 candidate = result.get("candidates", [{}])[0]
                 finish = candidate.get("finishReason")
@@ -813,6 +848,8 @@ def complete(
             event = json.loads(raw)
             if event.get("error") is not None:
                 raise ModelOutcomeUnknown
+            if protocol in _USAGE_CONTAINERS:
+                _merge_layered_usage(protocol, usage, event)
             if protocol in ("openai_compatible", "opencode_go"):
                 usage = _merge_usage(protocol, usage, event.get("usage"))
                 for choice in event.get("choices", []):
@@ -851,17 +888,13 @@ def complete(
                 elif kind == "response.completed":
                     response_done = True
                     response = event.get("response") or {}
-                    usage = _merge_usage(protocol, usage, response.get("usage"))
                     for index, item in enumerate(response.get("output", [])):
                         _record_response_item(pending, item, index)
             elif protocol == "anthropic_messages":
                 kind = event.get("type")
                 if kind == "error":
                     raise ModelOutcomeUnknown
-                if kind == "message_start":
-                    usage = _merge_usage(protocol, usage, (event.get("message") or {}).get("usage"))
-                elif kind == "message_delta":
-                    usage = _merge_usage(protocol, usage, event.get("usage"))
+                if kind == "message_delta":
                     finish = (event.get("delta") or {}).get("stop_reason") or finish
                 elif kind == "content_block_start":
                     block = event.get("content_block") or {}
@@ -1045,7 +1078,6 @@ def complete(
                         )
                         call["function"]["arguments"] += piece
                 elif kind == "step.stop":
-                    usage = _merge_usage(protocol, usage, event.get("usage"))
                     step = event.get("step") or {}
                     if step.get("type") == "function_call":
                         index = event.get("index", len(interaction_calls))
@@ -1057,7 +1089,6 @@ def complete(
                 elif kind in ("interaction.completed", "interaction.complete"):
                     interaction = event.get("interaction") or event
                     status = interaction.get("status", "completed")
-                    usage = _merge_usage(protocol, usage, interaction.get("usage"))
                     if status == "incomplete":
                         finish = "length"
                     elif status in ("completed", "requires_action"):

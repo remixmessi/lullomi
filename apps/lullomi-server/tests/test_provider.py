@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 
 import httpx
@@ -7,6 +8,7 @@ from cryptography.fernet import Fernet
 
 from adapters import provider
 from common.db import Problem
+from domains.connections import metering
 
 ENDPOINT = "http://127.0.0.1:8123/v1"
 MODEL = "demo-model"
@@ -644,3 +646,104 @@ def test_pi_messages_rejects_error_done_reason(settings, monkeypatch):
             [{"type": "start"}, {"type": "done", "reason": "error"}],
         )
     assert caught.value.code == "incomplete_response"
+
+
+@pytest.mark.parametrize(
+    "protocol", ["openai_responses", "google_interactions", "anthropic_messages"]
+)
+@pytest.mark.parametrize(
+    "layout", ["outer_price", "inner_price", "nested_zero", "invalid_inner", "null_usage"]
+)
+def test_stream_merges_outer_and_nested_usage(protocol, layout, settings, monkeypatch):
+    tokens = (
+        {"total_input_tokens": 120, "total_output_tokens": 30}
+        if protocol == "google_interactions"
+        else {"input_tokens": 120, "output_tokens": 30}
+    )
+    price = {"cost": 0.015, "currency": "USD"}
+    outer, inner = {
+        "outer_price": (price, tokens),
+        "inner_price": (tokens, price),
+        "nested_zero": (tokens | price, {"cost": 0, "currency": None}),
+        "invalid_inner": (tokens | price, {"cost": "not-money", "currency": "?"}),
+        "null_usage": (tokens | price, None),
+    }[layout]
+    if protocol == "openai_responses":
+        events = [
+            {"type": "response.output_text.delta", "delta": "OK"},
+            {
+                "type": "response.completed",
+                "usage": outer,
+                "response": {"status": "completed", "usage": inner},
+            },
+        ]
+    elif protocol == "google_interactions":
+        events = [
+            {"event_type": "step.delta", "delta": {"type": "text", "text": "OK"}},
+            {
+                "event_type": "interaction.completed",
+                "usage": outer,
+                "interaction": {"status": "completed", "usage": inner},
+            },
+        ]
+    else:
+        events = [
+            {"type": "message_start", "usage": outer, "message": {"usage": inner}},
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": "OK"},
+            },
+            {"type": "message_stop"},
+        ]
+
+    (output, usage), _, _ = run_stream(monkeypatch, settings, protocol, events)
+    assert output == "OK"
+    cost = 0 if layout == "nested_zero" else 0.015
+    assert usage == {
+        "prompt_tokens": 120,
+        "completion_tokens": 30,
+        "cost": cost,
+        "currency": "USD",
+    }
+    profile = SimpleNamespace(input_price=Decimal(1), output_price=Decimal(2), currency="USD")
+    charge = metering(profile, usage)
+    assert (charge["basis"], charge["currency"], charge["amount"]) == (
+        "provider",
+        "USD",
+        Decimal(str(cost)),
+    )
+
+
+def test_google_interactions_merges_outer_and_nested_json_usage(settings, monkeypatch):
+    conn, profile = model_connection(settings, "google_interactions")
+    real_client = httpx.Client
+
+    def serve(request):
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"cost": "0.015", "currency": "USD"},
+                "interaction": {
+                    "status": "completed",
+                    "steps": [
+                        {"type": "model_output", "content": [{"type": "text", "text": "OK"}]}
+                    ],
+                    "usage": {"total_input_tokens": 120, "total_output_tokens": 30},
+                },
+            },
+        )
+
+    monkeypatch.setattr(
+        provider.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs),
+    )
+    output, usage = provider.complete(conn, profile, "hello", lambda _: None)
+    assert output == "OK"
+    assert usage == {
+        "prompt_tokens": 120,
+        "completion_tokens": 30,
+        "cost": "0.015",
+        "currency": "USD",
+    }
