@@ -153,7 +153,8 @@ def test_workflow_selection_and_revoked_merge(model):
     assert a.call("GET", a.c + "/draft") == d and not m.Finalization.objects.exists()
 
 
-def test_finalize_merged_candidate_extracts_once(model):
+@pytest.mark.parametrize("full", [False, True])
+def test_finalize_merged_candidate_extracts_once(model, full):
     a = model
     a.call(
         "PUT",
@@ -170,9 +171,17 @@ def test_finalize_merged_candidate_extracts_once(model):
     }
     path = a.c + "/suggestions/merge"
     a.call("POST", path, body | {"finalize": 1}, 422, etag=d["etag"])
+    waiting = 20 if full else 0
+    for _ in range(waiting):
+        a.call("POST", a.b + "/tasks", params, 202)
     result = a.call("POST", path, body, key="approve", etag=d["etag"])
     assert result == a.call("POST", path, body, key="approve", etag=d["etag"])
     task = m.Task.objects.get(kind="extract")
     assert str(task.id) == result["extraction_task_id"]
     assert str(task.base_revision) == result["draft"]["revision_id"]
-    assert m.Task.objects.count() == 2 and m.Finalization.objects.count() == 1
+    assert m.Task.objects.count() == 2 + waiting and m.Finalization.objects.count() == 1
+    if full:
+        assert result["extraction_error"] == task.queue_reason == "author_queue_limit"
+        assert task.status == "failed" and not m.Outbox.objects.filter(task_id=task.id).exists()
+    else:
+        assert task.status == "queued" and not result.get("extraction_error")

@@ -34,7 +34,7 @@ from .documents import extract
 from .edit import unpack
 from .files import parse, policy, read, split, store
 from .maintenance import retire_file
-from .tasks import Action, stream, summary, transition
+from .tasks import Action, control_task, stream, summary
 
 DIMS = ["世界观", "文风", "写作手法", "情节结构", "人物关系", "伏笔与回收"]
 S = "/studies/{study_id}"
@@ -453,9 +453,7 @@ def events(request, study_id: UUID, run_id: UUID):
 def control(request, study_id: UUID, run_id: UUID, data: Action):
     r = run(request.user.id, study_id, run_id)
     with actor(request.user.id):
-        return replay(
-            request, data.model_dump(), lambda: transition(engine.locked_task(r.task_id), data)
-        )
+        return control_task(request, r.task_id, data, data.model_dump())
 
 
 @api.get(R + "/report")

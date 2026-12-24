@@ -15,37 +15,44 @@ from pydantic import ConfigDict
 
 from .contract import ContractAPI
 from .db import Problem
+from .logs import request_id
 
 
 class Input(Schema):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
 
 
+class ApiCsrf(MiddlewareMixin):
+    def process_request(self, request):
+        if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            return CsrfViewMiddleware(lambda r: None).process_view(request, lambda r: None, (), {})
+
+
 class RequestContext(MiddlewareMixin):
     def process_request(self, request):
         request.trace = uuid4().hex
         request.started_at = monotonic()
-        if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            return CsrfViewMiddleware(lambda r: None).process_view(request, lambda r: None, (), {})
+        request_id.set(request.trace)
 
     def process_exception(self, request, exception):
-        logging.getLogger("django.request").exception(
-            "request_failed request_id=%s method=%s path=%s error=%s",
-            getattr(request, "trace", ""),
-            request.method,
-            request.path,
-            type(exception).__name__,
-        )
+        request.error_category = type(exception).__name__
 
     def process_response(self, request, response):
-        response["X-Request-ID"] = getattr(request, "trace", "")
+        request_id.set("-")
+        response["X-Request-ID"] = request.trace
+        method = (
+            request.method
+            if request.method in ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
+            else "other"
+        )
         logging.getLogger("lullomi.http").info(
-            "request_complete request_id=%s method=%s path=%s status=%s duration_ms=%d",
-            getattr(request, "trace", ""),
-            request.method,
-            request.path,
+            "request_complete request_id=%s method=%s operation=%s status=%s duration_ms=%d error=%s",
+            request.trace,
+            method,
+            getattr(request.resolver_match, "view_name", "-"),
             response.status_code,
-            int((monotonic() - getattr(request, "started_at", monotonic())) * 1000),
+            int((monotonic() - request.started_at) * 1000),
+            getattr(request, "error_category", "HttpError" if response.status_code >= 400 else "-"),
         )
         if not request.path.startswith("/assets/") or not response.has_header("Cache-Control"):
             response["Cache-Control"] = "no-store"

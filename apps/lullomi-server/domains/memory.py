@@ -602,18 +602,25 @@ def execute_question(n, t, b):
         engine.mark(task, "completed")
 
 
+def extraction_receipt(task):
+    result = {"extraction_task_id": task.id if task else None}
+    if task and task.status == "failed" and task.queue_reason:
+        result["extraction_error"] = task.queue_reason
+    return result
+
+
 def extract_final(b, f, is_new):
     key = digest(["extract", f.id])
     prev = active(m.Task, **scope(b), idempotency_key=key).first()
     if prev or not is_new:
-        return prev.id if prev else None
+        return extraction_receipt(prev)
     from .automation import EXTRACTIONS, Policy
 
     policy = Policy(b.owner_id, b.project_id)
     model_id = policy.model(True)
     enabled = [k for k in EXTRACTIONS if policy.values[k]]
     if not model_id or not enabled:
-        return None
+        return extraction_receipt(None)
     kinds = ["general" if k == "extraction" else "character_state" for k in enabled]
     try:
         data = Analysis(scope="selected", chapter_ids=[f.chapter_id], model_profile_id=model_id)
@@ -628,8 +635,11 @@ def extract_final(b, f, is_new):
             chapter=f.chapter_id,
             rev=f.revision_id,
         )
-    except Problem:
-        return None
+    except Problem as exc:
+        # 授权或配置失效不撤销定稿，也不能创建可执行的任务。
+        if exc.status not in (403, 404, 409, 422):
+            raise
+        return {"extraction_task_id": None, "extraction_error": exc.code}
     add(
         m.AnalysisItem,
         **scope(b),
@@ -637,9 +647,9 @@ def extract_final(b, f, is_new):
         chapter_id=f.chapter_id,
         revision_id=f.revision_id,
         config_hash=selection["config"],
-        status="reused" if selection["reused"] else "queued",
+        status="reused" if selection["reused"] else t.status,
     )
-    return t.id
+    return extraction_receipt(t)
 
 
 class AnswerNote(Input):

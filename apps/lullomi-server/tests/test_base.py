@@ -73,7 +73,11 @@ def test_ten_columns():
         "deleted_by",
         "lock_version",
     }
-    assert len(rows) == 99 and all(required <= set(cols) for _, cols in rows)
+    from django.apps import apps
+
+    tables = {model._meta.db_table for model in apps.get_app_config("domains").get_models()}
+    assert len(rows) == 100 and {name for name, _ in rows} == tables
+    assert all(required <= set(cols) for _, cols in rows)
 
 
 def test_core_contract(model):

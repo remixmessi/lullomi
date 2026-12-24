@@ -290,6 +290,12 @@ def events(request, project_id: UUID, branch_id: UUID, task_id: UUID):
     return stream(request, lambda: task_for(request.user.id, project_id, branch_id, task_id))
 
 
+def control_task(request, task_id, data, signature):
+    # 作品和拆书均已校验归属。先锁作者，再按回执决定是否需要锁任务和检查配额。
+    engine.lock_author(request.user.id)
+    return replay(request, signature, lambda: transition(engine.locked_task(task_id), data))
+
+
 def transition(t, data):
     require(t.generation == data.expected_generation, 409, "invalid_transition")
     options = {
@@ -314,6 +320,7 @@ def transition(t, data):
     if state == "queued":
         engine.validate(t)
         require(not engine.unresolved_calls(t.id), 409, "uncertain")
+        engine.check_queue_capacity(t.owner_id)
         if data.action in ("rewind", "skip"):
             refs = t.input_refs
             plan = refs.get("plan", [])
@@ -384,11 +391,10 @@ def transition(t, data):
 def action(request, project_id: UUID, branch_id: UUID, task_id: UUID, data: Action):
     with actor(request.user.id):
         task_for(request.user.id, project_id, branch_id, task_id)
-        t = engine.locked_task(task_id)
         signature = data.model_dump(
             exclude={"approved_text"} if data.approved_text is None else set()
         )
-        return replay(request, signature, lambda: transition(t, data))
+        return control_task(request, task_id, data, signature)
 
 
 @api.post(B + "/suggestions/{suggestion_id}/apply")
@@ -713,7 +719,7 @@ def merge_candidates(
             return {
                 "draft": s.draft(h),
                 "finalization_id": final.id if final else None,
-                "extraction_task_id": extract_final(b, final, True) if final else None,
+                **(extract_final(b, final, True) if final else {"extraction_task_id": None}),
             }
 
         return replay(request, data.model_dump(), merge)

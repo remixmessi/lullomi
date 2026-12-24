@@ -114,6 +114,8 @@ class ContractAPI(NinjaAPI):
                     "domains_resources_resource_enable",
                 ):
                     header("If-Match", False)
+                if oid == "domains_api_cancel_empty_import_project":
+                    header("If-Match")
                 if name in (
                     "write_draft",
                     "apply_suggestion",
@@ -268,7 +270,9 @@ def core_responses(schemas):
             "revision_id": uid,
             "etag": text,
             "extraction_task_id": optional_id,
+            "extraction_error": text,
         },
+        ("extraction_error",),
     )
     define(
         "FileResult",
@@ -470,6 +474,7 @@ def core_responses(schemas):
             "api_new_project": "Book",
             "api_project": "BookSettings",
             "api_update_project": "BookSettings",
+            "api_cancel_empty_import_project": "StatusResult",
             "api_restore_project": "Book",
             "api_enable_project": "Book",
             "api_projects": "Books",

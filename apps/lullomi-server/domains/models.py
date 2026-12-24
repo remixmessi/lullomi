@@ -1,5 +1,6 @@
-"""ORM mappings for the PostgreSQL schema owned by migration 0001."""
+"""ORM mappings for the PostgreSQL schema owned by Django migrations."""
 
+from typing import ClassVar
 from uuid import uuid4
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -954,6 +955,13 @@ class TaskEvent(Record):
 
     class Meta:
         db_table = "task_event"
+        indexes: ClassVar = [
+            models.Index(
+                fields=["owner_id", "-created_at"],
+                condition=models.Q(kind="started", is_enabled=True, is_deleted=False),
+                name="ix_task_event_owner_started",
+            )
+        ]
 
 
 class Notification(Record):
@@ -1377,3 +1385,11 @@ class RateLimitBucket(Record):
 
     class Meta:
         db_table = "rate_limit_bucket"
+        indexes: ClassVar = [
+            models.Index(fields=["window_start"], name="rate_limit_bucket_window_idx")
+        ]
+        constraints: ClassVar = [
+            models.CheckConstraint(
+                condition=models.Q(attempts__gt=0), name="rate_limit_bucket_attempts_check"
+            )
+        ]

@@ -32,7 +32,7 @@ from .story import COLS
 
 class Guide(Input):
     step: int = Field(ge=0, le=4)
-    fields: dict[str, str] = Field(min_length=1, max_length=20)
+    fields: dict[str, str] = Field(max_length=20)
     locked: list[str] = Field(default_factory=list, max_length=20)
 
 

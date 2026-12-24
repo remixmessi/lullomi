@@ -24,8 +24,8 @@ def ready(request):
             and active(m.SitePolicy).exists()
         ):
             return {"status": "ready"}
-    except DatabaseError:
-        pass
+    except DatabaseError as exc:
+        request.error_category = type(exc).__name__
     raise Problem(503, "unavailable", "尚未就绪")
 
 

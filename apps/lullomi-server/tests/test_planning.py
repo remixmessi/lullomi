@@ -180,6 +180,16 @@ def test_create_project_replay_and_guided_checkpoint(author):
     assert saved == a.call("POST", path, payload, key="guide")
     assert saved["proposal"]["body"] == "灵感：第一场雪\n主角与目标：寻找旧友"
     assert a.call("GET", path)["items"][0]["proposal"]["guide"] == guide
+    cleared = {"step": 2, "fields": {}, "locked": []}
+    empty = a.call(
+        "POST",
+        path,
+        payload | {"guide": cleared},
+        key="clear-guide",
+    )
+    assert empty["proposal"]["body"] == ""
+    assert empty["proposal"]["guide"] == cleared
+    assert any(item["proposal"].get("guide") == cleared for item in a.call("GET", path)["items"])
     a.call("POST", path, payload | {"mode": "free"}, 422)
     guide["locked"] = ["缺失"]
     a.call("POST", path, payload, 422)

@@ -252,12 +252,15 @@ def restore(folder):
         )
         require(c.fetchone()[0] == 0, 409, "database_not_empty")
     manifest = check_bundle(folder)
-    with tempfile.TemporaryDirectory(prefix="lullomi-restore-") as staging_name:
+    # 挂载卷可能与系统临时目录跨设备。先在空卷内准备，pg_restore 失败时整体清理。
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target, prefix=".lullomi-restore-") as staging_name:
         staging = Path(staging_name)
         for key in manifest["files"]:
             dest = safe(staging, key)
             dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             shutil.copyfile(safe(folder / "files", key), dest)
+            require(checksum(dest) == manifest["files"][key], 409, "file_changed")
         subprocess.run(
             [
                 "pg_restore",
@@ -273,19 +276,15 @@ def restore(folder):
             check=True,
             timeout=3600,
         )
-        for key in manifest["files"]:
-            dest = safe(target, key)
-            dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            safe(staging, key).replace(dest)
-    with actor(SYSTEM):
         require(
             dict(active(m.FileObject, status="ready").values_list("storage_key", "checksum"))
             == manifest["files"],
             409,
             "manifest_mismatch",
         )
-        for key, value in manifest["files"].items():
-            require(checksum(safe(target, key)) == value, 409, "file_changed")
+        for entry in staging.iterdir():
+            entry.replace(safe(target, entry.name))
+    with actor(SYSTEM):
         Session.objects.all().delete()
         active(m.DeviceSession, revoked_at=None).update(revoked_at=now())
         active(m.Task, status="queued").update(status="paused", queue_reason="site_restored")

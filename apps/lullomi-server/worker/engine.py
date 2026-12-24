@@ -4,7 +4,8 @@ import logging
 from datetime import timedelta
 from uuid import uuid4
 
-from django.db.models import Count, Max
+from django.db.models import Case, Count, Max, OuterRef, Subquery, When
+from django.db.models.functions import Greatest
 from django.utils.timezone import now
 
 from adapters import provider
@@ -54,12 +55,33 @@ def enqueue(t):
     event(t, "queued")
 
 
+AUTHOR_QUEUE_LIMIT = 20
+AUTHOR_WORKER_LIMIT = 2
+
+
+def lock_author(uid) -> None:
+    # 与账号停用保持相同锁序。等待锁期间账号可能已停用。
+    author = active(m.Account, pk=uid, account_kind="author").select_for_update(no_key=True).first()
+    require(author is not None, 401, "session_expired", "请登录")
+
+
+def check_queue_capacity(uid, *, extraction=False) -> bool:
+    # 调用方持有作者锁。只有定稿附带的提取可登记为失败，不能派发。
+    available = active(m.Task, owner_id=uid, status="queued").count() < AUTHOR_QUEUE_LIMIT
+    require(
+        available or extraction,
+        429,
+        "author_queue_limit",
+        "待执行任务已达上限，请稍后重试",
+    )
+    return available
+
+
 def submit(uid, params, kind, key, b=None, study=None, chapter=None, rev=None):
     params = params.copy()
     params["access_version"] = authorization(uid, b.project_id if b else None, params)
-    # Serialize submissions for one author so concurrent requests cannot bypass the backlog bound.
-    active(m.Account).select_for_update().get(pk=uid)
-    require(active(m.Task, owner_id=uid, status="queued").count() < 20, 429, "author_queue_limit")
+    lock_author(uid)
+    available = check_queue_capacity(uid, extraction=kind == "extract")
     t = add(
         m.Task,
         owner_id=uid,
@@ -74,12 +96,15 @@ def submit(uid, params, kind, key, b=None, study=None, chapter=None, rev=None):
         flow_version_id=params.get("workflow_version_id"),
         idempotency_key=key,
         request_hash=digest(params),
-        status="queued",
-        queue_reason="waiting_for_worker",
+        status="queued" if available else "failed",
+        queue_reason="waiting_for_worker" if available else "author_queue_limit",
         input_refs=params,
         available_at=now(),
     )
-    enqueue(t)
+    if available:
+        enqueue(t)
+    else:
+        event(t, "failed", {"reason": t.queue_reason})
     return t
 
 
@@ -295,6 +320,12 @@ def locked_task(pk):
 
 
 def mark(t, status, reason=None):
+    if t.status == "queued" and status in ("paused", "cancelled"):
+        # 已被领取者锁定的派发项由它复核代次，避免与领取时的锁顺序冲突。
+        for job in active(m.Outbox, task_id=t.id, processed_at=None).select_for_update(
+            skip_locked=True
+        ):
+            change(job, processed_at=now())
     if t.kind == "study" and status in ("paused", "failed", "uncertain", "cancelled"):
         from domains.studies import snapshot
 
@@ -320,7 +351,7 @@ def unresolved_calls(task_id, generation=None):
     ).exists()
 
 
-def claim():
+def claim(*, can_start=True):
     with actor(SYSTEM):
         # 多进程共同使用同一把短事务锁，计数到占位之间不能被另一领取者插入。
         limit = active(m.SitePolicy).select_for_update().get().worker_limit
@@ -334,18 +365,24 @@ def claim():
             change(n, status="uncertain")
             if t.status == "running" and t.generation == n.generation:
                 mark(t, "uncertain", "lease_expired")
-        running_by_owner = (
-            active(m.Task, status="running")
-            .values("owner_id")
-            .annotate(total=Count("id"))
-            .filter(total__gte=2)
-            .values("owner_id")
+        running = dict(
+            active(m.Task, status="running").values_list("owner_id").annotate(total=Count("id"))
         )
+        full = {uid for uid, count in running.items() if count >= AUTHOR_WORKER_LIMIT}
+        # 已经获得过执行机会的作者从最近一次 started 重新排队。同一作者仍按到期顺序领取。
+        last_turn = active(m.TaskEvent, owner_id=OuterRef("owner_id"), kind="started").order_by(
+            "-created_at"
+        )
+        priority = [Case(When(owner_id__in=full, then=1), default=0)] if full else []
         job = (
             active(m.Outbox, processed_at=None, deliver_after__lte=now())
-            .exclude(owner_id__in=running_by_owner)
             .select_for_update(skip_locked=True)
-            .order_by("deliver_after", "owner_id")
+            .order_by(
+                *priority,
+                Greatest("deliver_after", Subquery(last_turn.values("created_at")[:1])),
+                "deliver_after",
+                "id",
+            )
             .first()
         )
         if not job:
@@ -354,9 +391,17 @@ def claim():
         if t.status != "queued" or job.event_key.split(":")[1] != str(t.generation):
             change(job, processed_at=now(), attempt=job.attempt + 1)
             return None
-        if active(m.Task, status="running").count() >= limit:
-            if t.queue_reason != "worker_limit":
-                change(t, queue_reason="worker_limit")
+        if sum(running.values()) >= limit:
+            reason = "worker_limit"
+        elif t.owner_id in full:
+            reason = "author_worker_limit"
+        elif not can_start:
+            reason = "waiting_for_worker"
+        else:
+            reason = None
+        if reason:
+            if t.queue_reason != reason:
+                change(t, queue_reason=reason)
             return None
         change(job, processed_at=now(), attempt=job.attempt + 1)
         try:
@@ -465,6 +510,7 @@ def invoke_once(n, prompt, profile_id=None, guard=None):
             if text is not None:
                 event(task, "delta", {"text": text, "node_run_id": n.id})
 
+    usage = {}
     try:
         if conn.protocol == "opencode_go":
             output, usage = provider.complete(conn, p, prompt, delta, session_id=str(t.id))
@@ -477,13 +523,20 @@ def invoke_once(n, prompt, profile_id=None, guard=None):
             "empty_response",
         )
     except Exception as exc:
-        with actor(SYSTEM):
-            # 流未结束时失去租约，无法推断服务端已停止生成。
-            failed = isinstance(exc, Problem) and exc.code != "stale_lease"
-            change(call, status="failed" if failed else "uncertain")
+        # 流未结束时失去租约，无法推断服务端已停止生成。已返回的用量仍归本次调用。
+        failed = isinstance(exc, Problem) and exc.code != "stale_lease"
+        status = "failed" if failed else "uncertain"
+        finish_call(n, call, p, status, getattr(exc, "model_usage", usage))
         raise
+    finish_call(n, call, p, "completed", usage)
+    return output
+
+
+def finish_call(n, call, p, status, usage):
     with actor(SYSTEM):
-        change(call, status="completed", **metering(p, usage))
+        change(call, status=status, **metering(p, usage))
+        if status != "completed" and not usage:
+            return
         task = locked_task(n.task_id)
         if task.status == "running" and task.generation == n.generation:
             event(
@@ -498,7 +551,6 @@ def invoke_once(n, prompt, profile_id=None, guard=None):
                     "currency": call.currency,
                 },
             )
-    return output
 
 
 def execute(n):

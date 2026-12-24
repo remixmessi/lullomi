@@ -154,6 +154,8 @@ def test_registration_matrix(author, settings, django_capture_on_commit_callback
         change(m.Account.objects.get(pk=a.id), is_staff=True)
     settings.EMAIL_HOST = "test"
     settings.DEFAULT_FROM_EMAIL = "test@example.invalid"
+    # 矩阵逐项测试策略，给同一测试客户端的 11 次注册留出额度。
+    settings.REGISTER_LIMIT = 11
     for mode in ("open", "invite", "closed"):
         for verify in (True, False):
             a.call("PATCH", "/admin/policy", {"registration_mode": mode, "verify_email": verify})

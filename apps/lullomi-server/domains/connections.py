@@ -248,6 +248,24 @@ def metering(p, usage):
     return result
 
 
+def _probe(conn, profile):
+    # 只在调用适配器时处理传输或解析异常，权限复核和回执写入异常仍向外传递。
+    try:
+        output, usage = provider.complete(conn, profile, "请回复 OK", lambda x: None)
+    except (
+        OSError,
+        ValueError,
+        httpx.HTTPError,
+        KeyError,
+        IndexError,
+        EOFError,
+        TypeError,
+        AttributeError,
+    ) as exc:
+        return metering(profile, getattr(exc, "model_usage", {})) | {"status": "uncertain"}
+    return metering(profile, usage) | {"status": "completed" if output else "failed"}
+
+
 @api.post("/connections/{connection_id}/test")
 def test_connection(request, connection_id: UUID):
     uid = request.user.id
@@ -271,12 +289,13 @@ def test_connection(request, connection_id: UUID):
             require(
                 profile(uid, p.id)[0].endpoint_version == c.endpoint_version, 409, "target_changed"
             )
-            output, usage = provider.complete(c, p, "请回复 OK", lambda x: None)
-            receipt = receipt | metering(p, usage) | {"status": "completed" if output else "failed"}
-        except (OSError, ValueError, httpx.HTTPError, KeyError, IndexError, EOFError, TypeError):
-            receipt = receipt | {"status": "uncertain"}
+            receipt |= _probe(c, p)
         except Problem as exc:
-            receipt = receipt | {"status": "failed", "error": exc.code, "http": exc.status}
+            receipt |= metering(p, getattr(exc, "model_usage", {})) | {
+                "status": "failed",
+                "error": exc.code,
+                "http": exc.status,
+            }
         with actor(uid):
             change(row, result_ref=encode(receipt))
             if receipt["status"] == "completed":

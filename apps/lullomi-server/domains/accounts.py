@@ -1,5 +1,6 @@
 import secrets
 from datetime import timedelta
+from ipaddress import ip_address
 from typing import Literal
 from uuid import UUID
 
@@ -8,13 +9,26 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.hashers import make_password
 from django.core.mail import send_mail
 from django.core.validators import validate_email
-from django.db import connection, transaction
+from django.db import transaction
 from django.middleware.csrf import get_token
 from django.utils.timezone import now
 from ninja import Body, Status
 from pydantic import Field
 
-from common.db import SYSTEM, active, actor, add, change, digest, ensure, fields, one, page, require
+from common.db import (
+    SYSTEM,
+    Problem,
+    active,
+    actor,
+    add,
+    change,
+    digest,
+    ensure,
+    fields,
+    one,
+    page,
+    require,
+)
 from common.web import Input, api
 
 from . import automation, capacity, maintenance
@@ -116,31 +130,58 @@ def issue(uid, kind, email=None):
     return code
 
 
-def limit_auth(request, action, account, maximum, seconds):
-    from datetime import timedelta
+def auth_source(request) -> str:
+    peer = request.META.get("REMOTE_ADDR") or "unknown"
+    if peer in settings.REAL_IP_PROXIES:
+        value = request.META.get("HTTP_X_REAL_IP", "").strip()
+        if "%" not in value:
+            try:
+                return str(ip_address(value))
+            except ValueError:
+                pass
+    return peer
 
-    from django.utils.timezone import now
 
-    ip = request.META.get("REMOTE_ADDR", "unknown")[:64]
+def limit_auth(request, action: str, account: str, maximum: int, seconds: int) -> str:
+    # 固定按来源、账号的顺序锁定。先提交计数，再向外报告拒绝或执行昂贵的密码操作。
     stamp = now()
-    keys = [
-        digest([action, "ip", ip]),
-        digest([action, "account", account.strip().casefold()[:320]]),
-    ]
-    with connection.cursor() as cursor:
-        for key in keys:
-            cursor.execute(
-                "DELETE FROM lullomi.rate_limit_bucket WHERE window_start < %s",
-                [stamp - timedelta(seconds=seconds)],
+    name = account.strip().casefold()
+    ip = auth_source(request)
+    buckets = m.RateLimitBucket.objects
+    with actor(SYSTEM):
+        for dimension in ("ip", "account"):
+            if dimension == "account" and action == "login" and "@" in name:
+                # 邮箱与用户名共用同一账号额度，未知邮箱仍走正常认证流程。
+                name = (
+                    active(m.Account, email=name, account_kind="author")
+                    .values_list("username", flat=True)
+                    .first()
+                    or name
+                )
+            key = digest([action, dimension, ip if dimension == "ip" else name])
+            bucket, created = buckets.select_for_update().get_or_create(
+                key=f"{action}:{key}", defaults={"window_start": stamp, "attempts": 1}
             )
-            cursor.execute(
-                "INSERT INTO lullomi.rate_limit_bucket(key, window_start, attempts) VALUES (%s, %s, 1) ON CONFLICT (key) DO UPDATE SET attempts = lullomi.rate_limit_bucket.attempts + 1 RETURNING attempts",
-                [action + ":" + key, stamp],
+            if created:
+                continue
+            if bucket.window_start <= stamp - timedelta(seconds=seconds):
+                change(bucket, window_start=stamp, attempts=1)
+            elif bucket.attempts >= maximum:
+                break
+            else:
+                change(bucket, attempts=bucket.attempts + 1)
+        else:
+            # 只回收超过最长窗口的旧键，限制单次清理量并跳过其他请求正使用的行。
+            expired = list(
+                buckets.select_for_update(skip_locked=True)
+                .filter(window_start__lte=stamp - timedelta(hours=1))
+                .order_by("window_start")
+                .values_list("id", flat=True)[:64]
             )
-            if cursor.fetchone()[0] > maximum:
-                from common.db import require
-
-                require(False, 429, "rate_limited", "请求过于频繁，请稍后重试")
+            if expired:
+                buckets.filter(pk__in=expired).delete()
+            return name
+    raise Problem(429, "rate_limited", "请求过于频繁，请稍后重试")
 
 
 @api.get("/auth/csrf", auth=None)
@@ -160,7 +201,7 @@ def options(request):
 
 @api.post("/auth/register", auth=None, response={201: dict})
 def register(request, data: Register):
-    limit_auth(request, "register", data.username, 5, 3600)
+    limit_auth(request, "register", data.username, settings.REGISTER_LIMIT, 3600)
     email = data.email.strip().casefold() if data.email else None
     if email:
         validate_email(email)
@@ -205,17 +246,8 @@ def register(request, data: Register):
 
 @api.post("/auth/login", auth=None)
 def sign_in(request, data: Login):
-    limit_auth(request, "login", data.username, 10, 900)
+    name = limit_auth(request, "login", data.username, settings.LOGIN_LIMIT, 900)
     with actor(SYSTEM):
-        name = data.username.strip().casefold()
-        if "@" in name:
-            # 用户名不能包含 @。未知邮箱仍由 Django 执行相同的认证流程。
-            name = (
-                active(m.Account, email=name, account_kind="author")
-                .values_list("username", flat=True)
-                .first()
-                or name
-            )
         a = authenticate(request, username=name, password=data.password)
     require(a, 401, "invalid_credentials", "用户名或密码错误")
     require(
