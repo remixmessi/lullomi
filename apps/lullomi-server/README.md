@@ -33,7 +33,7 @@ uv run --locked python manage.py migrate --plan
 
 ~~~sh
 uv run --locked python manage.py migrate --noinput &&
-uv run --locked python -m uvicorn config.asgi:application --host 127.0.0.1 --port 8000 --no-access-log
+uv run --locked python -m uvicorn config.asgi:application --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log
 ~~~
 
 另一个终端在相同配置下执行 `uv run --locked python manage.py worker`，加 `--once` 可单次领取任务。命令行以 Ctrl+C 停止。启用备份需在 PATH 提供兼容服务端的 pg_dump 和 pg_restore。
@@ -45,12 +45,16 @@ uv run --locked python -m uvicorn config.asgi:application --host 127.0.0.1 --por
 | LULLOMI_MODEL_KEY | 单独的 Fernet 主密钥，保存和使用模型凭据时需要 |
 | LULLOMI_FILES / LULLOMI_BACKUPS | 私有附件目录与受限备份目录。必须相互独立。未设备份目录时禁用站点备份 |
 | LULLOMI_HOSTS / LULLOMI_SECURE / LULLOMI_TRUST_PROXY | 逗号分隔的主机名、安全 Cookie、受信代理 HTTPS 标头。代理选项默认关闭 |
+| LULLOMI_REGISTER_LIMIT / LULLOMI_LOGIN_LIMIT | API 正整数。每个来源和账号分别计数，默认注册 5 次/小时、登录 10 次/15 分钟。所有 API 进程使用同一设置 |
+| LULLOMI_REAL_IP_PROXIES | 可选，逗号分隔的直连代理 IP。仅这些代理可以用单个 `X-Real-IP` 提供来源地址，默认只看直连地址 |
 | LULLOMI_PRIVATE_ENDPOINTS | 部署者批准的完整内网模型地址列表，逗号分隔，不含尾斜杠。默认不开放内网地址 |
 | EMAIL_HOST / EMAIL_PORT / EMAIL_HOST_USER / EMAIL_HOST_PASSWORD / DEFAULT_FROM_EMAIL | 可选 SMTP，STARTTLS，默认端口 587。站点邮箱验证与邮件找回独立配置 |
 
-空库初始迁移创建 99 张业务表、不可登录的服务账号和站点策略。默认公开注册，邮箱验证关闭。建好作者后，以其本人 `GET /api/v1/me` 返回的 UUID 执行 `uv run --locked python manage.py grant_admin UUID`。管理员不自动获得稿件读取权。禁止在该库重复执行设计建表 SQL。
+空库初始迁移创建 99 张业务表、不可登录的服务账号和站点策略。0002 增加认证限流表，0003 补齐审计和任务轮转索引，共 100 张表。已有站点先查[升级说明](../../deploy/README.md#用脚本更新已有站点)，手动执行过 05 的库不要重复应用相同 DDL。默认公开注册，邮箱验证关闭。建好作者后，以其本人 `GET /api/v1/me` 返回的 UUID 执行 `uv run --locked python manage.py grant_admin UUID`。管理员不自动获得稿件读取权。禁止在该库重复执行设计建表 SQL。
 
-站点管理员从 `GET /api/v1/admin/policy` 读取可见资源建议，切换 `resource_profile` 后可单独调整 `worker_limit`。常驻 Worker 最多并行执行 8 个根任务，跨进程共用全站限额，另有维护线程。`SIGTERM` 或 `SIGINT` 会停止领取并等待在途任务。`--once` 同步尝试一次，无常驻维护。超时强制退出后先核对外部请求状态，避免重复调用。
+API 的 `X-Frame-Options` 为 `DENY`。关闭 Uvicorn 原始访问日志，使用 `lullomi.http` 记录请求 ID、方法、操作名、HTTP 状态、响应生成耗时与错误类别。用 `X-Request-ID` 关联脱敏的 Django 请求和数据库错误。SSE 耗时截至响应建立。日志不记录请求路径、查询参数、SQL、异常正文或认证信息。
+
+站点管理员从 `GET /api/v1/admin/policy` 读取可见资源建议，切换 `resource_profile` 后可单独调整 `worker_limit`。常驻 Worker 最多并行执行 8 个根任务，跨进程共用全站限额，另有维护线程。每位作者最多排队 20 个、同时运行 2 个根任务，跨作品和拆书合计。恢复与重试受同一排队上限约束。显式提交或重新排队超限时返回 `429 author_queue_limit`，已成功请求的原键仍可重放。队列满时仍可定稿，提取任务标为失败并通知作者。名额释放后可从任务详情单独重试。常驻 Worker 本地 8 个槽位占满时仍刷新队首原因。`SIGTERM` 或 `SIGINT` 会停止领取并等待在途任务。`--once` 同步尝试一次，无常驻维护。超时强制退出后先核对外部请求状态，避免重复调用。
 
 ## 服务验证
 
@@ -110,13 +114,13 @@ diff -u ../../doc/api/openapi-v1.json "$contract_file"
 )
 ~~~
 
-核对并发保存、四条写作路径、确认与 SSE 重连的断言。v1 约束检查应返回 `checked_tables=99`。约束脚本只回滚自己的验证数据，测试库和附件目录仍保留，按本次实际名称核对后清理。不要在迁移库执行设计建表 SQL。
+核对并发保存、四条写作路径、确认与 SSE 重连的断言。v1 设计库约束检查应返回 `checked_tables=99`，应用 0003 的库应返回 `100`。约束脚本只回滚自己的验证数据，测试库和附件目录仍保留，按本次实际名称核对后清理。不要在迁移库执行设计建表 SQL。
 
 另在同一专用测试服务器执行 `PGDATABASE=smoke_lullomi uv run --locked python -m tests.recovery_smoke`。需要 createdb、dropdb、pg_dump 和 pg_restore。[恢复脚本](tests/recovery_smoke.py)另建并回收两个随机库，验证每日备份、损坏和覆盖拒绝、恢复后登录保存与队列状态。整站容器恢复另按[部署说明](../../deploy/README.md)实测。
 
 ### HTTP 并发基线
 
-在专用测试服务器上按下例创建新库。每次换新名称和附件目录。[并发脚本](tests/concurrent_smoke.py)在回环地址运行 ASGI、常驻 Worker 和固定 2 秒延迟的模拟服务，建立合成管理员与 30 位作者，按 3、15、30 人分组，同时执行 1、3、8 个后台任务。每组每人提交 20 次万字稿。对照多进程时将 `WEB_CONCURRENCY` 改为 4。测试结束后按输出名称核对并清理专用数据。
+在专用测试服务器上按下例创建新库。每次换新名称和附件目录。[并发脚本](tests/concurrent_smoke.py)在回环地址运行 ASGI、常驻 Worker 和固定 2 秒延迟的模拟服务，仅在该脚本内将两个认证阈值调为 31，建立合成管理员与 30 位作者，按 3、15、30 人分组，同时执行 1、3、8 个后台任务。每组每人提交 20 次万字稿。对照多进程时将 `WEB_CONCURRENCY` 改为 4。测试结束后按输出名称核对并清理专用数据。
 
 ~~~sh
 (
@@ -141,7 +145,7 @@ diff -u ../../doc/api/openapi-v1.json "$contract_file"
 
 ## API 接入
 
-[接口交接](../../doc/16-后端接口交接.md)包含合成稿、光标补全、自动辅助、写作预设、选区多稿采纳、冲突、两类事件流、拆书及原型编号。当前快照有 218 条路径、269 个操作、345 个模型定义。响应结构和传输类型由[契约测试](tests/test_contract.py)与[集成测试](tests/test_handoff.py)共同核对。
+[接口交接](../../doc/16-后端接口交接.md)包含合成稿、光标补全、自动辅助、写作预设、选区多稿采纳、冲突、两类事件流、拆书及原型编号。当前快照有 221 条路径、272 个操作、350 个模型定义。响应结构和传输类型由[契约测试](tests/test_contract.py)与[集成测试](tests/test_handoff.py)共同核对。
 
 统一前缀 `/api/v1`。`GET /health/live` 和 `GET /health/ready` 分别检查存活与数据库就绪，契约由 `GET /openapi.json` 返回。HTTP 客户端需保留 Cookie。完整可执行请求见 [process_smoke.py](tests/process_smoke.py)。章纲版本、字段升级、引用排除、资料整理和拆书见[接口说明](../../doc/04-API接口规范.md)和[验证记录](../../doc/15-后端实现与验证记录.md)。
 

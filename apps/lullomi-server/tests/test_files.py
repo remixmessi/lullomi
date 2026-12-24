@@ -30,6 +30,31 @@ def test_import(author, django_capture_on_commit_callbacks):
     a.call("GET", u, status=404)
 
 
+def test_cancel_empty_import_project_rechecks_content_under_lock(author):
+    a = author
+    book = a.call("POST", "/projects", {"title": "待导入作品"}, 201)
+    path = "/projects/" + book["id"] + "/imports/cancel-empty"
+    etag = '"' + str(book["lock_version"]) + '"'
+    a.call("DELETE", path, {}, etag=etag)
+    assert not m.Project.objects.filter(id=book["id"], is_deleted=False).exists()
+
+    book = a.call("POST", "/projects", {"title": "已有正文"}, 201)
+    project = "/projects/" + book["id"]
+    chapters = project + "/branches/" + book["main_branch_id"] + "/chapters"
+    chapter = a.call(
+        "POST",
+        chapters,
+        {"title": "第一章"},
+        201,
+    )
+    draft_path = chapters + "/" + chapter["id"] + "/draft"
+    draft = a.call("GET", draft_path)
+    a.call("PUT", draft_path, {"plain_text": "保留内容"}, etag=draft["etag"])
+    fresh = a.call("GET", project)
+    a.call("DELETE", project + "/imports/cancel-empty", {}, 409, etag=f'"{fresh["lock_version"]}"')
+    assert m.Project.objects.filter(id=book["id"], is_deleted=False).exists()
+
+
 def test_private_documents(author):
     import io
     import zipfile
