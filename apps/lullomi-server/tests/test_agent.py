@@ -1,6 +1,7 @@
 """合成章稿的多 Agent 执行、授权与恢复。"""
 
 import json
+from decimal import Decimal
 
 import pytest
 
@@ -254,7 +255,7 @@ def test_invalid_restored_tool_history_stops_before_model_dispatch(model, monkey
     with actor(a.id):
         task = m.Task.objects.get()
         refs = task.input_refs
-        refs["tool_history"]["w/0/0"][0]["result"] = "损坏的结果"
+        refs["tool_history"]["w/0/0"][0][0]["result"] = "损坏的结果"
         change(task, input_refs=refs)
 
     a.call("POST", url + "/actions", {"action": "retry_node", "expected_generation": 1})
@@ -926,10 +927,12 @@ def test_incomplete_tool_response_stops_before_lookup(model, monkeypatch, stream
 
     def serve(request):
         a.calls.append(request)
+        usage = {"prompt_tokens": 120, "completion_tokens": 30, "cost": 0.015, "currency": "USD"}
         if not stream:
             choice = {"finish_reason": "length", "message": {"tool_calls": [call_tool()]}}
-            return httpx.Response(200, json={"choices": [choice]})
+            return httpx.Response(200, json={"choices": [choice], "usage": usage})
         chunk = {"choices": [{"delta": {"tool_calls": [call_tool() | {"index": 0}]}}]}
+        chunk["usage"] = usage
         lines = [json.dumps(chunk), json.dumps({"error": {"message": "未完成"}}), "[DONE]"]
         return httpx.Response(
             200,
@@ -946,6 +949,14 @@ def test_incomplete_tool_response_stops_before_lookup(model, monkeypatch, stream
     tick()
     assert len(a.calls) == 1 and not m.TaskEvent.objects.filter(kind="tool_completed").exists()
     assert a.call("GET", url)["status"] == ("uncertain" if stream else "failed")
+    assert m.ModelCall.objects.get().status == ("uncertain" if stream else "failed")
+    assert m.TaskEvent.objects.filter(kind="usage").count() == 1
+    totals = a.call("GET", "/me/usage")
+    assert totals["calls"] == 1 and totals["unknown_amounts"] == 0
+    assert (totals["input_tokens"], totals["output_tokens"]) == (120, 30)
+    (amount,) = totals["amounts"]
+    assert amount["currency"] == "USD" and amount["basis"] == "provider"
+    assert Decimal(amount["amount"]) == Decimal("0.015")
 
 
 def test_pause_while_tool_stream_incomplete_does_not_redispatch(model, monkeypatch):

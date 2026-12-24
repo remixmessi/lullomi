@@ -12,6 +12,7 @@ from domains.maintenance import backup, expire_files, purge, retry_backups
 from worker.engine import claim, run_claimed, tick
 
 logger = logging.getLogger(__name__)
+WORKER_SLOTS = 8
 
 
 def process(node):
@@ -40,7 +41,7 @@ def serve(stop):
     pending = set()
     maintenance = None
     # 先领取再分配线程，不让等待线程的任务消耗租约。维护另留一个线程。
-    with ThreadPoolExecutor(max_workers=9) as pool:
+    with ThreadPoolExecutor(max_workers=WORKER_SLOTS + 1) as pool:
         while not stop.is_set():
             close_old_connections()
             for future in list(pending):
@@ -50,8 +51,9 @@ def serve(stop):
             if time.monotonic() >= due and (not maintenance or maintenance.done()):
                 due = time.monotonic() + 30
                 maintenance = pool.submit(maintain)
-            if len(pending) < 8 and not stop.is_set():
-                node = claim()
+            if not stop.is_set():
+                # 本地满载也要更新队首原因，但不能提前占用下一项租约。
+                node = claim(can_start=len(pending) < WORKER_SLOTS)
                 if node:
                     pending.add(pool.submit(process, node))
                     continue

@@ -498,68 +498,76 @@ def _request(protocol: str, profile, prompt: str | ChatRequest) -> tuple[dict, s
 
 def _usage(protocol: str, value: dict) -> dict:
     if protocol in ("openai_compatible", "opencode_go"):
-        return value
-    if protocol == "pi_messages":
-        return {
-            "prompt_tokens": value.get("input"),
-            "completion_tokens": value.get("output"),
-        }
-    if protocol == "google_interactions":
-        return {
-            "prompt_tokens": value.get("total_input_tokens"),
-            "completion_tokens": value.get("total_output_tokens"),
-        }
-    if protocol in ("openai_responses", "anthropic_messages"):
-        return {
-            "prompt_tokens": value.get("input_tokens"),
-            "completion_tokens": value.get("output_tokens"),
-        }
+        prompt, completion = "prompt_tokens", "completion_tokens"
+    elif protocol == "pi_messages":
+        prompt, completion = "input", "output"
+    elif protocol == "google_interactions":
+        prompt, completion = "total_input_tokens", "total_output_tokens"
+    elif protocol in ("openai_responses", "anthropic_messages"):
+        prompt, completion = "input_tokens", "output_tokens"
+    else:
+        prompt, completion = "promptTokenCount", "candidatesTokenCount"
     return {
-        "prompt_tokens": value.get("promptTokenCount"),
-        "completion_tokens": value.get("candidatesTokenCount"),
+        "prompt_tokens": value.get(prompt),
+        "completion_tokens": value.get(completion),
+        "cost": value.get("cost"),
+        "currency": value.get("currency"),
     }
 
 
-def _merge_usage(protocol: str, current: dict, value: dict | None) -> dict:
-    if not isinstance(value, dict):
-        return current
-    converted = _usage(protocol, value)
-    return current | {key: item for key, item in converted.items() if item is not None}
-
-
-_USAGE_CONTAINERS = {
+_USAGE_CONTAINER = {
     "openai_responses": "response",
     "anthropic_messages": "message",
     "google_interactions": "interaction",
 }
 
 
-def _merge_layered_usage(protocol: str, current: dict, frame: dict) -> None:
-    nested = frame.get(_USAGE_CONTAINERS[protocol])
-    inner = nested.get("usage") if isinstance(nested, dict) else None
-    # 先合并外层，内层只覆盖实际返回的有效字段。
-    for value in (frame.get("usage"), inner):
+def _collect_usage(protocol: str, current: dict, frame: dict) -> None:
+    """先收集服务商的累计值，后续正文、工具或结束状态校验失败仍可计量。"""
+    usage_key = (
+        "usageMetadata" if protocol in ("google_generative_ai", "google_vertex") else "usage"
+    )
+    container = _USAGE_CONTAINER.get(protocol)
+    source = frame.get(container) if container else None
+    nested = source.get("usage") if isinstance(source, dict) else None
+    # 同一帧先读外层，再用内层已提供的字段覆盖，保留另一层提供的其余字段。
+    for value in (frame.get(usage_key), nested):
         if not isinstance(value, dict):
             continue
-        for key, tokens in _usage(protocol, value).items():
-            if type(tokens) is int and 0 <= tokens < 2**63:
-                current[key] = tokens
-        currency = value.get("currency")
-        if (
-            isinstance(currency, str)
-            and currency.isascii()
-            and len(currency) == 3
-            and currency.isalpha()
-        ):
-            current["currency"] = currency
-        cost = value.get("cost")
-        if type(cost) in (int, float, str):
-            try:
-                amount = Decimal(str(cost))
-            except InvalidOperation:
-                continue
-            if amount.is_finite() and 0 <= amount < 10**14:
-                current["cost"] = cost
+        for key, item in _usage(protocol, value).items():
+            if _valid_usage_item(key, item):
+                current[key] = item
+
+
+def _valid_usage_item(key: str, item) -> bool:
+    if key in ("prompt_tokens", "completion_tokens"):
+        return type(item) is int and 0 <= item < 2**63
+    if key == "currency":
+        return isinstance(item, str) and item.isascii() and len(item) == 3 and item.isalpha()
+    if key == "cost" and type(item) in (int, float, str):
+        try:
+            amount = Decimal(str(item))
+            return amount.is_finite() and 0 <= amount < 10**14
+        except InvalidOperation:
+            return False
+    return False
+
+
+def _error_usage(protocol: str, usage: dict, response: httpx.Response) -> None:
+    # 错误页只处理小型 JSON，读取或解析失败不改变原 HTTP 状态的重试规则。
+    if "json" not in response.headers.get("content-type", "").lower():
+        return
+    body = bytearray()
+    try:
+        for chunk in response.iter_bytes():
+            if len(body) + len(chunk) > 65536:
+                return
+            body.extend(chunk)
+        frame = json.loads(body)
+    except (ValueError, RecursionError, httpx.HTTPError, OSError):
+        return
+    if isinstance(frame, dict):
+        _collect_usage(protocol, usage, frame)
 
 
 def _response_call(item: dict, index: int) -> dict | None:
@@ -636,6 +644,17 @@ def _finish_tool_batch(interactive: bool, calls: list[dict], usage: dict) -> tup
 def complete(
     conn, profile, prompt: str | ChatRequest, delta, session_id: str | None = None
 ) -> tuple[str | ToolBatch, dict]:
+    usage = {}
+    try:
+        return _complete(conn, profile, prompt, delta, session_id, usage)
+    except Exception as exc:
+        # 保留原异常类型，调用方据此区分明确失败和结果不明，不能因此触发重发。
+        if usage:
+            exc.model_usage = usage
+        raise
+
+
+def _complete(conn, profile, prompt, delta, session_id, usage):
     protocol = getattr(conn, "protocol", None) or "openai_compatible"
     url, authority, host = address(conn.endpoint, protocol)
     headers = {"Host": authority, "Accept": "text/event-stream, application/json"}
@@ -670,7 +689,6 @@ def complete(
     elif protocol == "google_interactions":
         url = url.copy_with(query=b"alt=sse")
     parts = []
-    usage = {}
     done = False
     pending = {}
     pending_anthropic = {}
@@ -693,22 +711,28 @@ def complete(
         ) as resp,
     ):
         if resp.status_code != 200:
+            _error_usage(protocol, usage, resp)
             if resp.status_code in (400, 401, 403, 404, 405, 413, 415, 422, 429):
                 raise Problem(502, "model_error", "模型服务拒绝请求")
             raise ModelOutcomeUnknown
         if "text/event-stream" not in resp.headers.get("content-type", ""):
             result = json.loads(resp.read())
+            _collect_usage(protocol, usage, result)
             if result.get("error") is not None:
                 raise ModelOutcomeUnknown
-            if protocol in _USAGE_CONTAINERS:
-                _merge_layered_usage(protocol, usage, result)
             if protocol in ("openai_compatible", "opencode_go"):
                 choice = result["choices"][0]
+                require(
+                    isinstance(choice, dict) and isinstance(choice.get("message"), dict),
+                    502,
+                    "invalid_response",
+                )
                 message = choice["message"]
                 finish = choice.get("finish_reason")
                 out = message.get("content")
                 calls = message.get("tool_calls", [])
-                usage = _merge_usage(protocol, usage, result.get("usage"))
+                if calls:
+                    require(finish in (None, "tool_calls"), 502, "incomplete_response")
             elif protocol == "openai_responses":
                 response = result
                 finish = "stop" if response.get("status") == "completed" else None
@@ -764,7 +788,6 @@ def complete(
                     for index, item in enumerate(result.get("content", []))
                     if item.get("type") == "toolCall"
                 ]
-                usage = _merge_usage(protocol, usage, result.get("usage"))
             elif protocol == "google_interactions":
                 interaction = result.get("interaction") or result
                 status = interaction.get("status")
@@ -822,7 +845,6 @@ def complete(
                     for index, item in enumerate(parts_wire)
                     if item.get("functionCall")
                 ]
-                usage = _merge_usage(protocol, usage, result.get("usageMetadata"))
             if calls:
                 return _finish_tool_batch(interactive, calls, usage)
             require(
@@ -846,12 +868,10 @@ def complete(
                 done = True
                 break
             event = json.loads(raw)
+            _collect_usage(protocol, usage, event)
             if event.get("error") is not None:
                 raise ModelOutcomeUnknown
-            if protocol in _USAGE_CONTAINERS:
-                _merge_layered_usage(protocol, usage, event)
             if protocol in ("openai_compatible", "opencode_go"):
-                usage = _merge_usage(protocol, usage, event.get("usage"))
                 for choice in event.get("choices", []):
                     require(choice.get("index", 0) == 0, 502, "unexpected_choice")
                     chunk = choice.get("delta") or {}
@@ -930,7 +950,6 @@ def complete(
                 if kind == "start":
                     continue
                 if kind == "done":
-                    usage = _merge_usage(protocol, usage, event.get("usage"))
                     finish = event.get("reason")
                     require(
                         finish in ("stop", "length", "toolUse"),
@@ -1100,7 +1119,6 @@ def complete(
                 else:
                     raise Problem(502, "invalid_response", "模型返回了无法识别的事件")
             else:
-                usage = _merge_usage(protocol, usage, event.get("usageMetadata"))
                 for candidate in event.get("candidates", []):
                     require(candidate.get("index", 0) == 0, 502, "unexpected_choice")
                     candidate_index = candidate.get("index", 0)

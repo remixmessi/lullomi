@@ -148,6 +148,9 @@ def main():
         os.environ.update(
             LULLOMI_MODEL_KEY=Fernet.generate_key().decode(),
             LULLOMI_SECURE="0",
+            # 全部 31 个合成账号共用一个回环地址，仅此负载脚本调整阈值。
+            LULLOMI_REGISTER_LIMIT="31",
+            LULLOMI_LOGIN_LIMIT="31",
             LULLOMI_PRIVATE_ENDPOINTS=endpoint,
             LULLOMI_HOSTS=LOCAL,
             DJANGO_SETTINGS_MODULE="config.settings",

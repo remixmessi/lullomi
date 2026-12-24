@@ -268,7 +268,9 @@ def core_responses(schemas):
             "revision_id": uid,
             "etag": text,
             "extraction_task_id": optional_id,
+            "extraction_error": text,
         },
+        ("extraction_error",),
     )
     define(
         "FileResult",

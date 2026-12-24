@@ -497,12 +497,36 @@ def test_protocol_stream_interrupt_is_uncertain(protocol, settings, monkeypatch)
         run_stream(monkeypatch, settings, protocol, events)
 
 
-@pytest.mark.parametrize("protocol", ["google_interactions", "google_vertex"])
+@pytest.mark.parametrize("protocol", provider.PROTOCOLS)
 def test_protocol_non_stream_response(protocol, settings, monkeypatch):
     conn, profile = model_connection(settings, protocol)
     real_client = httpx.Client
-    response_body = (
-        {
+    price = {"cost": 0.015, "currency": "USD", "extra": "private"}
+    if protocol in ("openai_compatible", "opencode_go"):
+        response_body = {
+            "choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 30} | price,
+        }
+    elif protocol == "openai_responses":
+        response_body = {
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}],
+            "usage": {"input_tokens": 120, "output_tokens": 30} | price,
+        }
+    elif protocol == "anthropic_messages":
+        response_body = {
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "OK"}],
+            "usage": {"input_tokens": 120, "output_tokens": 30} | price,
+        }
+    elif protocol == "pi_messages":
+        response_body = {
+            "reason": "stop",
+            "content": [{"type": "text", "text": "OK"}],
+            "usage": {"input": 120, "output": 30} | price,
+        }
+    elif protocol == "google_interactions":
+        response_body = {
             "interaction": {
                 "status": "completed",
                 "steps": [
@@ -511,20 +535,19 @@ def test_protocol_non_stream_response(protocol, settings, monkeypatch):
                         "content": [{"type": "text", "text": "OK"}],
                     }
                 ],
-                "usage": {"total_input_tokens": 3, "total_output_tokens": 1},
+                "usage": {"total_input_tokens": 120, "total_output_tokens": 30} | price,
             }
         }
-        if protocol == "google_interactions"
-        else {
+    else:
+        response_body = {
             "candidates": [
                 {
                     "content": {"parts": [{"text": "OK"}]},
                     "finishReason": "STOP",
                 }
             ],
-            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1},
+            "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 30} | price,
         }
-    )
 
     def serve(request):
         return httpx.Response(200, json=response_body)
@@ -537,7 +560,20 @@ def test_protocol_non_stream_response(protocol, settings, monkeypatch):
     result, usage = provider.complete(conn, profile, "hello", lambda _: None)
 
     assert result == "OK"
-    assert usage == {"prompt_tokens": 3, "completion_tokens": 1}
+    assert usage == {
+        "prompt_tokens": 120,
+        "completion_tokens": 30,
+        "cost": 0.015,
+        "currency": "USD",
+    }
+    for prices in [(None, None, None), (Decimal(1), Decimal(2), "USD")]:
+        profile.input_price, profile.output_price, profile.currency = prices
+        record = metering(profile, usage)
+        assert (record["basis"], record["currency"], record["amount"]) == (
+            "provider",
+            "USD",
+            Decimal("0.015"),
+        )
 
 
 def test_google_interactions_serializes_tool_history(settings, monkeypatch):
@@ -648,6 +684,88 @@ def test_pi_messages_rejects_error_done_reason(settings, monkeypatch):
     assert caught.value.code == "incomplete_response"
 
 
+@pytest.mark.parametrize("protocol", ["openai_compatible", "opencode_go"])
+@pytest.mark.parametrize("finish", ["length", "tool_calls"])
+def test_nonstream_chat_tool_finish(protocol, finish, settings, monkeypatch):
+    from common.agent import declarations
+
+    conn, profile = model_connection(settings, protocol)
+    prompt = provider.ChatRequest(
+        [{"role": "user", "content": "find"}], declarations(["search_notes"])
+    )
+    call = {
+        "id": "fixture_1",
+        "type": "function",
+        "function": {"name": "search_notes", "arguments": '{"query":"灯"}'},
+    }
+    choice = {"finish_reason": finish, "message": {"tool_calls": [call]}}
+    usage = {"prompt_tokens": 120, "completion_tokens": 30, "cost": 0.015, "currency": "USD"}
+    body = {"choices": [choice], "usage": usage | {"extra": "private"}}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=body))
+    client = httpx.Client
+    monkeypatch.setattr(provider.httpx, "Client", lambda **kw: client(transport=transport, **kw))
+    if finish == "length":
+        with pytest.raises(Problem, match="incomplete_response") as caught:
+            provider.complete(conn, profile, prompt, pytest.fail)
+        assert caught.value.model_usage == usage
+    else:
+        batch, recorded = provider.complete(conn, profile, prompt, pytest.fail)
+        assert recorded == usage
+        assert batch.calls == [call]
+
+
+def test_interrupted_stream_retains_partial_usage(settings, monkeypatch):
+    with pytest.raises(EOFError) as caught:
+        run_stream(
+            monkeypatch,
+            settings,
+            "anthropic_messages",
+            [
+                {
+                    "type": "message_start",
+                    "message": {"usage": {"input_tokens": 120, "currency": "USD"}},
+                },
+                {"type": "message_delta", "usage": {"output_tokens": 30, "cost": 0.015}},
+            ],
+        )
+    assert caught.value.model_usage == {
+        "prompt_tokens": 120,
+        "completion_tokens": 30,
+        "cost": 0.015,
+        "currency": "USD",
+    }
+
+
+@pytest.mark.parametrize(
+    "price,basis,currency,amount",
+    [
+        ({"cost": 0, "currency": "cny"}, "provider", "CNY", Decimal(0)),
+        ({"cost": "bad", "currency": "USD"}, "estimated", "USD", Decimal("0.00018")),
+        ({"cost": 0.015, "currency": "?"}, "estimated", "USD", Decimal("0.00018")),
+        ({}, "estimated", "USD", Decimal("0.00018")),
+    ],
+)
+def test_stream_price_precedence(monkeypatch, settings, price, basis, currency, amount):
+    usage = {"input_tokens": 120, "output_tokens": 30} | price
+    (output, collected), _, _ = run_stream(
+        monkeypatch,
+        settings,
+        "openai_responses",
+        [
+            {"type": "response.output_text.delta", "delta": "OK"},
+            {"type": "response.completed", "response": {"status": "completed", "usage": usage}},
+        ],
+    )
+    assert output == "OK"
+    profile = SimpleNamespace(input_price=Decimal(1), output_price=Decimal(2), currency="USD")
+    record = metering(profile, collected)
+    assert (record["basis"], record["currency"], record["amount"]) == (basis, currency, amount)
+    if basis == "estimated":
+        profile.input_price = profile.output_price = profile.currency = None
+        record = metering(profile, collected)
+        assert record["basis"] == "unknown" and record["amount"] is record["currency"] is None
+
+
 @pytest.mark.parametrize(
     "protocol", ["openai_responses", "google_interactions", "anthropic_messages"]
 )
@@ -713,37 +831,3 @@ def test_stream_merges_outer_and_nested_usage(protocol, layout, settings, monkey
         "USD",
         Decimal(str(cost)),
     )
-
-
-def test_google_interactions_merges_outer_and_nested_json_usage(settings, monkeypatch):
-    conn, profile = model_connection(settings, "google_interactions")
-    real_client = httpx.Client
-
-    def serve(request):
-        return httpx.Response(
-            200,
-            json={
-                "usage": {"cost": "0.015", "currency": "USD"},
-                "interaction": {
-                    "status": "completed",
-                    "steps": [
-                        {"type": "model_output", "content": [{"type": "text", "text": "OK"}]}
-                    ],
-                    "usage": {"total_input_tokens": 120, "total_output_tokens": 30},
-                },
-            },
-        )
-
-    monkeypatch.setattr(
-        provider.httpx,
-        "Client",
-        lambda **kwargs: real_client(transport=httpx.MockTransport(serve), **kwargs),
-    )
-    output, usage = provider.complete(conn, profile, "hello", lambda _: None)
-    assert output == "OK"
-    assert usage == {
-        "prompt_tokens": 120,
-        "completion_tokens": 30,
-        "cost": "0.015",
-        "currency": "USD",
-    }

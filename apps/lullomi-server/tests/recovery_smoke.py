@@ -1,5 +1,7 @@
 """在同一测试 PostgreSQL 服务器创建两个随机库，仅回收本次新建的库。"""
 
+import hashlib
+import json
 import os
 import secrets
 import subprocess
@@ -141,6 +143,22 @@ def exercise():
                 attachment.write_bytes(b"corrupt")
                 refuse("file_changed")
                 attachment.write_bytes(original)
+                # 清单校验通过后让真实 pg_restore 拒绝无效转储，再在同一空库、空卷重试。
+                dump = folder / "site.dump"
+                manifest = folder / "manifest.json"
+                valid_dump, valid_manifest = dump.read_bytes(), manifest.read_bytes()
+                dump.write_bytes(b"invalid fixture")
+                manifest.write_text(
+                    json.dumps(
+                        json.loads(valid_manifest)
+                        | {"dump": hashlib.sha256(dump.read_bytes()).hexdigest()}
+                    )
+                )
+                refuse("pg_restore")
+                target = Path(env["LULLOMI_FILES"])
+                assert not target.exists() or not any(target.iterdir())
+                dump.write_bytes(valid_dump)
+                manifest.write_bytes(valid_manifest)
                 assert restore() == "restored files=1"
                 refuse("files_not_empty")
                 files = env["LULLOMI_FILES"]
@@ -150,7 +168,7 @@ def exercise():
                 env["LULLOMI_FILES"] = files
                 command(python, "-m", "tests.recovery_smoke", "validate", env=env)
                 print(
-                    "PASS daily backup, corrupt and nonempty database/directory refusal, restored attachment, login and save, suspended jobs, no model access"
+                    "PASS daily backup, pg_restore failure and retry, corrupt and nonempty database/directory refusal, restored attachment, login and save, suspended jobs, no model access"
                 )
         finally:
             for db in databases:

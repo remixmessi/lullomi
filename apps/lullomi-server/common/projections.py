@@ -202,7 +202,7 @@ def projections(schemas):
     expose(
         "connections.replace_target connections.authorize_target",
         "ConnectionTarget",
-        columns(m.ModelConnection, "endpoint endpoint_version authorized_version"),
+        columns(m.ModelConnection, "endpoint protocol endpoint_version authorized_version"),
     )
     expose(
         "files.compare",
@@ -265,7 +265,9 @@ def projections(schemas):
             "draft": ref("Draft"),
             "finalization_id": nullable(ID),
             "extraction_task_id": nullable(ID),
+            "extraction_error": TEXT,
         },
+        optional=("extraction_error",),
     )
     bind(
         "api.read_draft api.write_draft api.restore_revision api.revoke tasks.apply_suggestion ops.apply_review",

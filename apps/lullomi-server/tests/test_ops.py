@@ -197,6 +197,64 @@ def test_usage_probe_and_timezone(model, monkeypatch):
     assert a.call("GET", "/me/usage")["calls"] == 3
 
 
+def test_probe_replay_counts_provider_amount_once(author, settings, monkeypatch):
+    from decimal import Decimal
+
+    import httpx
+
+    from adapters import provider
+
+    settings.MODEL_ENDPOINTS = ("http://127.0.0.1:8123/v1",)
+    config = {
+        "endpoint": settings.MODEL_ENDPOINTS[0],
+        "model_name": "demo",
+        "input_price": "1",
+        "output_price": "2",
+        "currency": "USD",
+    }
+    calls = []
+
+    def serve(req):
+        calls.append(req.url.path)
+        price = {"cost": 0.015, "currency": "USD"}
+        if req.url.path == "/v1/chat/completions":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": None, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 30} | price,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}],
+                "usage": {"input_tokens": 120, "output_tokens": 30} | price,
+            },
+        )
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        provider.httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(serve), **kw)
+    )
+    for protocol, status in [("openai_compatible", 502), ("openai_responses", 200)]:
+        data = config | {"protocol": protocol, "name": protocol}
+        connection = author.call("POST", "/connections", data, 201)
+        path = "/connections/" + connection["id"] + "/test"
+        for _ in range(2):
+            result = author.call("POST", path, {}, status, key="probe-once")
+            if status == 502:
+                assert result["code"] == "invalid_response" and not result["retryable"]
+        totals = author.call("GET", "/me/usage?model_profile_id=" + connection["model_profile_id"])
+        assert totals["calls"] == 1 and totals["unknown_amounts"] == 0
+        assert (totals["input_tokens"], totals["output_tokens"]) == (120, 30)
+        (amount,) = totals["amounts"]
+        assert (amount["basis"], amount["currency"]) == ("provider", "USD")
+        assert Decimal(amount["amount"]) == Decimal("0.015")
+    assert calls == ["/v1/chat/completions", "/v1/responses"]
+
+
 def test_invalid_price_never_blocks_generation(model, monkeypatch):
     from adapters import provider
     from worker.engine import tick
@@ -523,12 +581,15 @@ def test_author_usage_groups_and_filters(model, monkeypatch):
     a.call("POST", "/connections", data | {"output_price": "0.00000000001"}, 422)
 
 
-def test_connection_model_discovery_and_profile_replay(author, monkeypatch):
-    from adapters import provider
-    from domains import models as m
+def test_connection_model_discovery_and_profile_replay(author, monkeypatch, settings):
+    from cryptography.fernet import Fernet
 
+    from adapters import provider
+
+    settings.MODEL_KEY = Fernet.generate_key().decode()
+    settings.MODEL_ENDPOINTS = ("http://127.0.0.1:8123/v1",)
     a = author
-    models = [{"id": "demo-next", "name": "Demo Next"}]
+    models = [{"id": "demo-first", "name": "Demo First"}, {"id": "demo-next", "name": "Demo Next"}]
     monkeypatch.setattr(
         provider, "list_models_for_config", lambda endpoint, protocol, secret: models
     )
@@ -551,7 +612,7 @@ def test_connection_model_discovery_and_profile_replay(author, monkeypatch):
         {
             "name": "test",
             "endpoint": "http://127.0.0.1:8123/v1",
-            "model_name": "demo-next",
+            "model_name": "demo-first",
             "secret": "private",
         },
         201,
@@ -561,7 +622,9 @@ def test_connection_model_discovery_and_profile_replay(author, monkeypatch):
     saved = next(
         item for item in a.call("GET", "/connections")["items"] if item["id"] == connection_id
     )
-    assert saved["profiles"][0]["model_name"] == "demo-next"
+    assert len(saved["profiles"]) == 1
+    assert saved["profiles"][0]["id"] == created["model_profile_id"]
+    assert saved["profiles"][0]["model_name"] == "demo-first"
     monkeypatch.setattr(provider, "list_models", lambda conn: models)
     path = "/connections/" + connection_id
     assert a.call("GET", path + "/models")["items"] == models
@@ -590,6 +653,8 @@ def test_connection_model_discovery_and_profile_replay(author, monkeypatch):
 
     other = Author("other_writer")
     other.call("GET", path + "/models", status=404)
+    other.call("POST", path + "/profiles", data, 404)
+    assert m.ModelProfile.objects.filter(connection_id=connection_id).count() == 2
 
 
 def test_project_package_preview_rename_and_replay(author):

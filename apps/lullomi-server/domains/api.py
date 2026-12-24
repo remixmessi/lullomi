@@ -315,7 +315,7 @@ def finalize(request, project_id: UUID, branch_id: UUID, chapter_id: UUID, data:
             return {
                 "finalization_id": f.id,
                 "revision_id": f.revision_id,
-                "extraction_task_id": extract_final(b, f, is_new),
+                **extract_final(b, f, is_new),
                 "etag": s.etag(h),
             }
 
