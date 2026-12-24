@@ -50,9 +50,14 @@ const tab = ref<string>(sections.some(([key]) => key === requested) ? requested 
   { run, error, busy } = useAction()
 const canvas = ref(false),
   source = ref<S['WorkflowDetail']>()
+const canvasView = ref<InstanceType<typeof Canvas>>()
+const exchangeView = ref<InstanceType<typeof Exchange>>()
 function editFlow(row?: S['WorkflowDetail']) {
   source.value = row
   canvas.value = true
+}
+function closeCanvas() {
+  if (canvasView.value?.allowLeave() !== false) canvas.value = false
 }
 function saved(row: S['WorkflowDetail']) {
   canvas.value = false
@@ -84,6 +89,7 @@ const pricing=ref(false),inputPrice=ref(''),outputPrice=ref(''),currency=ref('')
 const filtered=computed(()=>connections.value.filter(c=>[c.name,c.endpoint,...c.profiles.map(p=>p.model_name)].some(v=>v.toLowerCase().includes(query.value.toLowerCase()))))
 function resetModelDiscovery(clearName = true) {
   discoveryGeneration++
+  modelBusy.value = false
   discoveredModels.value = []
   modelNotice.value = ''
   if (clearName) model.value = ''
@@ -111,6 +117,7 @@ async function fetchConnectionModels() {
   }
 }
 function clear(k = tab.value) {
+  if (tab.value === 'skills' && exchangeView.value?.allowLeave() === false) return
   if (tab.value !== k) void router.replace({ query: { tab: k } })
   if (tab.value !== k) query.value=''
   pricing.value = false
@@ -212,7 +219,8 @@ function save() {
     :flows="flows"
     :agents="agents"
     :connections="connections"
-    @close="canvas = false"
+    ref="canvasView"
+    @close="closeCanvas"
     @saved="saved"
   />
   <main v-else class="workspace">
@@ -236,6 +244,7 @@ function save() {
       <p v-if="!loaded" :role="error ? 'alert' : 'status'">{{ error || '正在加载个人资源…' }}</p>
       <Exchange
         v-else-if="tab === 'skills' || tab === 'workflows'"
+        ref="exchangeView"
         :key="tab"
         :kind="tab"
         :agents="agents"

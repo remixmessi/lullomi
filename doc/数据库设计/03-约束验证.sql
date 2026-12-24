@@ -1,4 +1,4 @@
--- 先在空白设计库执行 01-建表设计.sql。这里使用合成记录，成功时也回滚。
+-- 适用独立 01 设计库、0001 或 0003 迁移库及已执行 05 的手动库。合成记录成功时也回滚。
 -- 遇到异常应立即停止。交互式客户端里若仍处于失败事务，先执行 ROLLBACK。
 BEGIN;
 SET LOCAL search_path TO lullomi, pg_catalog;
@@ -50,7 +50,15 @@ BEGIN
             RAISE EXCEPTION '% 存在缺少说明的列',r.relname;
         END IF;
     END LOOP;
-    IF total <> 99 THEN RAISE EXCEPTION '基线应有 99 表，实有 % 表，请检查差异',total; END IF;
+    IF total - (to_regclass('lullomi.rate_limit_bucket') IS NOT NULL)::integer <> 99 THEN
+        RAISE EXCEPTION '除限流表外应有 99 张基线表，实有 % 张总表',total;
+    END IF;
+    IF to_regclass('lullomi.rate_limit_bucket') IS NOT NULL THEN
+        IF to_regclass('lullomi.rate_limit_bucket_window_idx') IS NULL
+           OR to_regclass('lullomi.ix_task_event_owner_started') IS NULL THEN
+            RAISE EXCEPTION '缺少限流窗口或按作者查询任务启动事件的索引';
+        END IF;
+    END IF;
 END;
 $$;
 
@@ -86,6 +94,24 @@ BEGIN
     -- 首个服务身份自引用。之后的每次写入必须附操作者，包括注册、批处理和 Worker。
     PERFORM set_config('lullomi.actor_id',sys::text,true);
     INSERT INTO account(id,username,display_name,account_kind) VALUES (sys,'fixture_system','系统','service');
+    IF to_regclass('lullomi.rate_limit_bucket') IS NOT NULL THEN
+        INSERT INTO rate_limit_bucket(key,window_start,attempts) VALUES(sys::text,now(),1);
+        UPDATE rate_limit_bucket SET attempts=2 WHERE key=sys::text AND lock_version=1;
+        IF NOT EXISTS (SELECT 1 FROM rate_limit_bucket WHERE key=sys::text AND created_by=sys
+                         AND updated_by=sys AND attempts=2 AND lock_version=2) THEN
+            RAISE EXCEPTION '限流计数或审计异常';
+        END IF;
+        BEGIN
+            INSERT INTO rate_limit_bucket(key,window_start,attempts) VALUES(sys::text,now(),1);
+            RAISE EXCEPTION '限流键重复未拒绝';
+        EXCEPTION WHEN unique_violation THEN NULL;
+        END;
+        BEGIN
+            UPDATE rate_limit_bucket SET attempts=0 WHERE key=sys::text;
+            RAISE EXCEPTION '限流零计数未拒绝';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END IF;
     INSERT INTO account(id,username,display_name) VALUES
         (author_a,'fixture_a','作者甲'),(author_b,'fixture_b','作者乙');
     PERFORM set_config('lullomi.actor_id',author_a::text,true);

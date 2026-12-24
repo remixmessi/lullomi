@@ -22,7 +22,8 @@ const { run, busy, error } = useAction(),
   scope = ref(''),
   files = ref<Record<string, string>>({}),
   description = ref('')
-const heads = computed(() => newest(props.rows)),
+const lastSaved = ref<Recipe>()
+const heads = computed(() => newest(lastSaved.value ? [...props.rows, lastSaved.value] : props.rows)),
   filtered = computed(() => heads.value.filter((r) => r.title.includes(query.value))),
   versions = computed(() =>
     props.rows
@@ -36,8 +37,12 @@ const baseline = ref('')
 const signature = computed(() => JSON.stringify([current.value?.id, title.value, text.value, description.value, scope.value, files.value]))
 const dirty = computed(() => !!baseline.value && signature.value !== baseline.value)
 onBeforeRouteLeave(() => !dirty.value || confirm('技能有未保存的修改，确定离开吗？'))
-function select(row?: Recipe) {
-  if (dirty.value && !confirm('技能有未保存的修改，确定切换吗？')) return
+function allowLeave() {
+  return !dirty.value || confirm('技能有未保存的修改，确定离开吗？')
+}
+defineExpose({ allowLeave })
+function select(row?: Recipe, savedNow = false) {
+  if (!savedNow && dirty.value && !confirm('技能有未保存的修改，确定切换吗？')) return
   current.value = row
   tab.value = '技能说明'
   title.value = row?.title || ''
@@ -56,13 +61,14 @@ watch(
 function save() {
   run(async () => {
     if (!text.value.trim() || !title.value) throw Error('请填写名称和技能正文。')
-    const base = versions.value[0]
+    const base = versions.value[0] || (lastSaved.value?.definition_id === current.value?.definition_id ? lastSaved.value : undefined)
     const row = await api<Recipe>('/skills' + (base ? '/' + base.id + '/versions' : ''), 'POST', {
       title: title.value,
       project_id: scope.value || null,
       definition: { text: text.value, description: description.value, files: files.value },
     })
-    select(row)
+    lastSaved.value = row
+    select(row, true)
     emit('saved', row)
   })
 }

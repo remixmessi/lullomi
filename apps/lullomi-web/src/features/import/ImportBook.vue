@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { FileUp, FolderOpen, Scissors, Merge, ArrowRight, PenLine, ScanText } from '@lucide/vue'
 import {
@@ -38,6 +38,8 @@ const pending = ref<{
   body: { chapters: S['ImportBoundary'][]; finalized_count: number }
 }>()
 const creationKey = crypto.randomUUID()
+let active = true
+onBeforeUnmount(() => { active = false })
 const rows = computed(() => job.value?.chapters || []),
   current = computed(() => rows.value[index.value])
 onMounted(() =>
@@ -78,7 +80,15 @@ function preview() {
   })
 }
 async function releasePreview(discard: boolean) {
-  if (!job.value || !book.value) return
+  if (!book.value) return
+  if (!job.value) {
+    if (discard && created.value) {
+      await api(project(book.value) + '/imports/cancel-empty', 'DELETE', undefined, '"' + book.value.lock_version + '"')
+      book.value = undefined
+      created.value = false
+    }
+    return
+  }
   const path = project(book.value) + '/imports/' + job.value.id
   const etag = discard ? '"' + book.value.lock_version + '"' : undefined
   await api(path + (discard ? '?discard_empty=true' : ''), 'DELETE', undefined, etag)
@@ -89,7 +99,7 @@ function cancel() {
     if (pending.value) return
     const discard =
       created.value &&
-      job.value?.mode === 'new' &&
+      (!job.value || job.value.mode === 'new') &&
       confirm('同时将本次新建的空作品移入回收站？已有内容的作品会保留。')
     await releasePreview(discard)
     await router.push('/')
@@ -168,7 +178,8 @@ function commit() {
       throw Error('尚未收到导入回执。请核对导入结果，系统会沿用原请求，避免重复导入。')
     }
     created.value = false
-    if (route.fullPath === submittedFrom && route.path === '/import') await router.replace('/book/' + book.value!.id + '/write/' + result.chapter_ids.at(-1))
+    if (active && route.fullPath === submittedFrom && route.path === '/import')
+      await router.replace('/book/' + book.value!.id + '/write/' + result.chapter_ids.at(-1))
   })
 }
 </script>

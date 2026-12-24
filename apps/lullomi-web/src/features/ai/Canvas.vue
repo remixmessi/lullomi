@@ -7,12 +7,14 @@ import {connect,disconnect,orderedGraph,initialFlow,writerCount,inputAncestors,m
 const props=defineProps<{source?:S['WorkflowDetail'],flows:S['WorkflowDetail'][],agents:S['AgentVersionDetail'][],connections:S['ConnectionInfo'][]}>()
 const emit=defineEmits<{close:[],saved:[S['WorkflowDetail']]}>()
 const graph=ref<Graph>(props.source?JSON.parse(JSON.stringify(props.source.definition)):initialFlow())
-const initialSignature=ref(JSON.stringify([props.source?.id,props.source?.title,props.source?.definition]))
+const initialSignature=ref('')
 const dirty=computed(()=>JSON.stringify([props.source?.id,name.value,graph.value])!==initialSignature.value)
 onBeforeRouteLeave(()=>!dirty.value||confirm('工作流有未保存的修改，确定离开吗？'))
+defineExpose({allowLeave:()=>!dirty.value||confirm('工作流有未保存的修改，确定关闭吗？')})
 graph.value.edges??=[]
 const name=ref(props.source?.title||''),chosen=ref(graph.value.nodes.find(n=>n.id==='writer')?.id||graph.value.nodes[0]?.id||''),selected=computed(()=>graph.value.nodes.find(n=>n.id===chosen.value)),source=ref(''),port=ref(''),board=ref<HTMLElement>()
 const {run,busy,error}=useAction(),note=ref(''),zoom=ref(100)
+initialSignature.value=JSON.stringify([props.source?.id,name.value,graph.value])
 const available=['outline','author_confirm','write_candidate','review','compare','revise','context','knowledge','memory','author_review','condition','custom','subflow']
 const query=ref('')
 const matches=computed(()=>available.filter(k=>labels[k].includes(query.value.trim())))

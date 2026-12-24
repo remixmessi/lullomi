@@ -171,6 +171,9 @@ FIELDS = {
         "secret": "LULLOMI_SECRET",
         "model_key": "LULLOMI_MODEL_KEY",
         "private_endpoints": "LULLOMI_PRIVATE_ENDPOINTS",
+        "register_limit": "LULLOMI_REGISTER_LIMIT",
+        "login_limit": "LULLOMI_LOGIN_LIMIT",
+        "real_ip_proxies": "LULLOMI_REAL_IP_PROXIES",
     },
     "mail": {
         "host": "EMAIL_HOST",

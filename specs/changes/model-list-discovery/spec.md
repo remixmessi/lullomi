@@ -16,4 +16,6 @@
 
 ## 验证记录
 
-2026-12-23。调整新增连接流程，保存连接前通过 `POST /connections/models` 预览模型目录，提交时一次创建连接和模型配置。模型目录适配专项 44 项通过。Ruff、格式、Python 编译、Django check 和 OpenAPI 导出通过。Web Vitest 25 项通过，类型检查和生产构建通过。编辑连接会清空此前拉取的模型列表。测试使用 `httpx.MockTransport`，未请求真实供应商。新增连接目录与模型创建用例待在 PostgreSQL 环境复测，Docker daemon 不可用。数据库所有权、幂等和重复添加路径仍待取得实测结论。
+2026-12-23。调整新增连接流程，保存连接前通过 `POST /connections/models` 预览模型目录，提交时一次创建连接和模型配置。模型目录适配专项 44 项通过。Ruff、格式、Python 编译、Django check 和 OpenAPI 导出通过。Web Vitest 25 项通过，类型检查和生产构建通过。编辑连接会清空此前拉取的模型列表。测试使用 `httpx.MockTransport`，未请求真实供应商。新增连接目录与模型创建用例待在 PostgreSQL 环境复测，Docker daemon 不可用。数据库所有权、幂等和重复添加路径当时未测。
+
+2026-12-23 [后续复测](../../../doc/15-后端实现与验证记录.md#2026-12-23-审核整改复测)已在隔离 PostgreSQL 16.2 运行 `tests/test_ops.py::test_connection_model_discovery_and_profile_replay`。首次回环地址未配置，修正测试地址许可、合成密钥及首个模型和新增模型的样本后，预览、创建、跨作者拒绝、幂等重放、异键去重和价格断言均通过。供应商目录使用模拟数据。

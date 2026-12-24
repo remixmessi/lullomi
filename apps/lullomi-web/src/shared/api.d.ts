@@ -3504,6 +3504,26 @@ export interface paths {
         patch: operations["domains_api_update_project"];
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/imports/cancel-empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Empty Import Project
+         * @description 取消尚未创建预览任务的新书导入，锁内复核作品仍为空。
+         */
+        delete: operations["domains_api_cancel_empty_import_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/restore": {
         parameters: {
             query?: never;
@@ -5410,6 +5430,7 @@ export interface components {
             etag: string;
             /** Format: uuid */
             extraction_task_id: string | null;
+            extraction_error?: string;
         };
         FileResult: {
             /** Format: uuid */
@@ -5944,6 +5965,7 @@ export interface components {
             id: string;
             lock_version: number;
             endpoint: string;
+            protocol: string;
             endpoint_version: number;
             authorized_version: number | null;
         };
@@ -6074,6 +6096,7 @@ export interface components {
             finalization_id: string | null;
             /** Format: uuid */
             extraction_task_id: string | null;
+            extraction_error?: string;
         };
         TaskInfo: {
             /** Format: uuid */
@@ -16659,6 +16682,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookSettings"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_api_cancel_empty_import_project: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "If-Match": string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusResult"];
                 };
             };
             /** @description 业务错误 */

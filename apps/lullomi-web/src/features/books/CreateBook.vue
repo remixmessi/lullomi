@@ -35,6 +35,7 @@ const accepted = computed(() => items.value.filter((a) => a.status === 'accepted
 const data = computed(() => checkpoint(guide.value))
 const hasInput = computed(() => Object.keys(data.value.fields).length > 0)
 const dirty = computed(() => JSON.stringify(data.value) !== saved.value)
+saved.value = JSON.stringify(data.value)
 const step = computed(() => steps[guide.value.step])
 const metadata = computed(() => ({
   title: title.value.trim(),
@@ -128,11 +129,11 @@ async function prepare() {
   }
   const b = await api<Book>('/projects', 'POST', metadata.value, undefined, creationKey)
   book.value = b
-  await router.replace({ path: '/new', query: { book: b.id } })
+  await router.replace({ path: '/new', query: { book: b.id, chapter: route.query.chapter } })
   return b
 }
 async function saveGuide(b: Book) {
-  if (!dirty.value) return
+  if (!hasInput.value || !dirty.value) return
   const signature = JSON.stringify(data.value)
   if (lastPlan !== signature) {
     planKey = crypto.randomUUID()
@@ -156,10 +157,14 @@ function finish(target: 'write' | 'exit' | 'outline') {
     let url = target === 'exit' ? '/' : base.value + '?tab=outlines'
     if (target === 'write') {
       const path = branch(b) + '/chapters'
-      const first = (await api<S['Chapters']>(path + '?limit=1')).items[0]
-      const ch =
-        first ??
-        (await api<Chapter>(path, 'POST', { title: '未命名章节', client_chapter_id: firstChapter }))
+      const requested = route.query.chapter
+      if (requested !== undefined && (typeof requested !== 'string' || !requested))
+        throw Error('返回章节定位无效，请从作品概览重新进入策划。')
+      const rows = await list<Chapter>(path)
+      const ch = requested
+        ? rows.find((row) => row.id === requested)
+        : rows[0] || (await api<Chapter>(path, 'POST', { title: '未命名章节', client_chapter_id: firstChapter }))
+      if (!ch) throw Error('原章节已不在当前目录中，请从作品概览重新选择章节。')
       url = base.value + '/write/' + ch.id
     }
     departing = true

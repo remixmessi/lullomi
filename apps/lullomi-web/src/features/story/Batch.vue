@@ -14,7 +14,8 @@ const {error,busy,run}=useAction(),scope=ref(review?'selected':'all'),ids=ref<st
 const models=ref<Awaited<ReturnType<typeof profiles>>>([]),model=ref(''),checks=ref<string[]>([]),chosen=ref(['基础校对']),history=ref<S['TaskInfo'][]>([])
 const items=ref<S['AnalysisProgress'][]>([]),coverage=ref<S['AnalysisCoverage']>(),issues=ref<S['ReviewInfo'][]>([]),changed=ref<string[]>([])
 const confirmation=ref<{key:string,body:object,chapters:string[],reused:string[],model:string,checks:string[],scope:string,volume:string}>()
-watch([model,scope,volume,ids,chosen],()=>{confirmation.value=undefined})
+let previewSequence=0
+watch(()=>JSON.stringify([model.value,scope.value,volume.value,ids.value,chosen.value]),()=>{previewSequence++;confirmation.value=undefined})
 const quote=ref<{title:string,before:string,match:string,after:string}>(),filter=ref('all')
 const selected=computed(()=>props.chapters.filter(c=>scope.value==='all'||(scope.value==='volume'?c.volume_id===volume.value:ids.value.includes(c.id))))
 const connection=computed(()=>models.value.find(m=>m.id===model.value))
@@ -44,12 +45,16 @@ onMounted(()=>run(async()=>{
  const row=history.value.find(t=>t.id===route.query.task)||history.value[0];if(row)await show(row.id)
 }))
 function preview(){run(async()=>{
- const common={scope:scope.value,chapter_ids:scope.value==='selected'?selected.value.map(c=>c.id):[],model_profile_id:model.value}
- const data=review?{...common,volume_id:scope.value==='volume'?volume.value:null,checks:[...chosen.value]}:common
+ const request=++previewSequence
+ const scopeAtRequest=scope.value,volumeAtRequest=volume.value,modelAtRequest=model.value
+ const chaptersAtRequest=selected.value.map(c=>c.id),checksAtRequest=[...chosen.value]
+ const common={scope:scopeAtRequest,chapter_ids:scopeAtRequest==='selected'?chaptersAtRequest:[],model_profile_id:modelAtRequest}
+ const data=review?{...common,volume_id:scopeAtRequest==='volume'?volumeAtRequest:null,checks:checksAtRequest}:common
  const result=await api<S['BatchReviewPlan']|S['AnalysisPlan']>(endpoint+'/preview','POST',data)
+ if(request!==previewSequence)return
  const chapters='items' in result?result.items.map(i=>i.chapter_id):result.chapter_ids
- if(chapters.length!==selected.value.length||selected.value.some(c=>!chapters.includes(c.id)))throw Error('目录已变化，请刷新作品并重新选择章节。')
- confirmation.value={key:crypto.randomUUID(),body:Object.freeze({...data,preview_hash:result.preview_hash}),chapters:selected.value.map(c=>c.id),reused:'items' in result?result.items.filter(i=>i.reused).map(i=>i.chapter_id):[],model:model.value,checks:[...chosen.value],scope:scope.value,volume:volume.value}
+ if(chapters.length!==chaptersAtRequest.length||chaptersAtRequest.some(id=>!chapters.includes(id)))throw Error('目录已变化，请刷新作品并重新选择章节。')
+ confirmation.value={key:crypto.randomUUID(),body:Object.freeze({...data,preview_hash:result.preview_hash}),chapters:chaptersAtRequest,reused:'items' in result?result.items.filter(i=>i.reused).map(i=>i.chapter_id):[],model:modelAtRequest,checks:checksAtRequest,scope:scopeAtRequest,volume:volumeAtRequest}
 })}
 function start(){run(async()=>{const plan=confirmation.value!;const receipt=await api<S['TaskReceipt']>(endpoint,'POST',plan.body,undefined,plan.key);confirmation.value=undefined;await show(receipt.task_id)})}
 async function current(issue:S['ReviewInfo']){const d=await api<Draft>(chapter(props.book,issue.chapter_id)+'/draft');if(d.revision_id!==issue.revision_id){changed.value.push(issue.revision_id);throw Error('正文已换版，请重新审稿。')}return d}

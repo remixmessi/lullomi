@@ -33,3 +33,11 @@ it('继续引导跳过已撤回、旧格式和无法识别的记录', () => {
   })
   expect(restore([other, old, item])).toEqual(checkpoint(guide))
 })
+it('最新引导记录清空全部字段后不会恢复较早内容', () => {
+  const cleared = {
+    ...item,
+    id: 'cleared',
+    proposal: { guide: { step: 2, fields: {}, locked: [] } },
+  }
+  expect(restore([cleared, item])).toEqual({ step: 2, fields: {}, locked: [] })
+})

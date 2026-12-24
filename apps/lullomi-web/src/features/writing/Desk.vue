@@ -4,9 +4,10 @@ import {useRouter,useRoute} from 'vue-router'
 import {EditorContent} from '@tiptap/vue-3'
 import {PanelsTopLeft,Plus,PanelLeft,PanelRight,History,Feather,Sparkles,Check,CloudCheck,Maximize,Minimize,Columns2,SlidersHorizontal,Search,PenLine,X,BookOpen,Type,Bookmark,Download} from '@lucide/vue'
 import {api,Problem,branch,chapter,list,saveText,useAction,type Chapter,type S,type Draft} from '../../shared/http'
-import {reading,session,offlineOwner,papers} from '../../shared/session'
+import {reading,session,offlineOwner,papers,copies,allowOffline} from '../../shared/session'
 import {prepare,production} from './offline'
 import {cacheDraft} from './paperCache'
+import {copyChapter} from './copyTarget'
 import Logo from '../../shared/Logo.vue'
 import Cover from '../../shared/Cover.vue'
 import Modal from '../../shared/Modal.vue'
@@ -19,7 +20,10 @@ import {useLayout,modes,defaults,type Mode} from './layout'
 import {useDraft} from './useDraft'
 import {takeSearch,searchRange} from './search'
 import {paragraphs} from './document'
-const {draft,editor,dirty,composing,status,problem,words,conflict,selection,open,render,flush,resolve,path}=useDraft()
+const sheet=ref<HTMLElement>()
+let rememberPosition=()=>{}
+onBeforeUnmount(()=>rememberPosition())
+const {draft,editor,dirty,composing,status,problem,words,conflict,selection,open,render,flush,resolve,path,clearProtection}=useDraft()
 const router=useRouter(),route=useRoute(),id=String(route.params.id),book=ref<S['BookSettings']>(),chapters=ref<Chapter[]>([]),current=ref<Chapter>(),volumes=ref<S['VolumeInfo'][]>([]),volume=ref(''),outlines=ref<S['OutlineNodeInfo'][]>([]),history=ref<S['RevisionInfo'][]>([]),old=ref<S['RevisionDetail']>(),order=ref(0),name=ref(''),filter=ref(''),search=ref(false),nav=ref(false),drawer=ref(''),modal=ref(''),focus=ref(false),ai=ref(false),tabs=ref<string[]>([]),split=ref<Draft>(),compare=ref(''),marks=ref(false),{busy,error,run}=useAction()
 const no=computed(()=>chapters.value.findIndex(c=>c.id===current.value?.id)+1),visible=computed(()=>chapters.value.filter(c=>c.title.includes(filter.value))),base='/book/'+id
 const assistant=ref<InstanceType<typeof Assistant>>(),assistance=ref<InstanceType<typeof Assistance>>()
@@ -39,9 +43,13 @@ async function switchOffline(){
  if(composing.value||!draft.value||!book.value||!cached.value)return
  if(dirty.value&&!await flush()){error.value='当前正文尚未同步，已保留在写作台。请恢复网络并完成同步后再进入离线写作。';return}
  const owner=user.me!.id,cache=await papers.get(owner+':'+id)
- if(cache&&cache.owner===offlineOwner()&&cache.drafts.some(d=>d.chapter_id===draft.value!.chapter_id))user.offline=cache
+ if(cache&&cache.owner===offlineOwner()&&cache.base===branch(book.value)&&cache.drafts.some(d=>d.chapter_id===draft.value!.chapter_id)){
+  if(!route.params.chapter)await router.replace(base+'/write/'+draft.value.chapter_id)
+  user.offline=cache
+ }
  else error.value='本章尚未完成离线准备。'
 }
+function downloadDraft(){saveText((current.value?.title||'本章')+'.txt',editor.value?.getText()||'');dirty.value=false;clearProtection()}
 const tabsKey='tabs:'+user.me!.id+':'+id
 let previous:Mode='assist'
 function choose(m:Mode,restore=false){
@@ -64,7 +72,7 @@ watch([editor,typewriter],([ed,on],_,cleanup)=>{
   cancelAnimationFrame(frame)
   frame=requestAnimationFrame(()=>{
    if(!ed||ed.isDestroyed||!ed.isFocused||!ed.state.selection.empty||ed.view.composing)return
-   const viewport=ed.view.dom.closest<HTMLElement>('.sheet');if(!viewport)return
+   const viewport=sheet.value;if(!viewport)return
    const {top,bottom}=ed.view.coordsAtPos(ed.state.selection.head)
    viewport.scrollTop+=(top+bottom-viewport.clientHeight)/2-viewport.getBoundingClientRect().top
   })
@@ -108,14 +116,43 @@ async function searchJump(ch:Chapter){
  await nextTick()
  assistant.value?.cite({chapter_id:source.id,revision_id:rev.id,paragraph_id:a.paragraph_id},source.title,text)
 }
-onMounted(()=>run(async()=>{book.value=await api('/projects/'+id);await directory();if(!user.shared){try{await layout.read(branch(book.value!));choose(mode.value,true)}catch{error.value='未能读取个人布局，已使用默认稿纸。'}}const cid=String(route.params.chapter||reading()[id]||'');current.value=cid?chapters.value.find(c=>c.id===cid):chapters.value[0];if(cid&&!current.value){error.value='此章节已不在当前目录中。为避免误改其他章节，写作台保持只读。';return}if(!current.value){show('new');return}const ch=current.value;await open(chapter(book.value!,ch.id),undefined,typeof route.query.copy==='string'?route.query.copy:undefined);reading(id,ch.id);const positionKey='desk-position:'+id+':'+ch.id;const position=JSON.parse(sessionStorage.getItem(positionKey)||'null') as {scroll:number,anchor?:number}|null;if(position){await nextTick();const sheet=document.querySelector<HTMLElement>('.sheet');if(sheet)sheet.scrollTop=position.scroll;const anchor=position.anchor;if(anchor&&editor.value){try{editor.value.commands.setTextSelection(anchor)}catch{}}}
- if(!user.shared&&offlineOwner()===user.me!.id){const snapshot=await papers.get(user.me!.id+':'+id);if(snapshot&&snapshot.base===branch(book.value!)){cached.value=true;await updateCache(draft.value!)}}
- tabs.value=Array.from(new Set([...JSON.parse(sessionStorage.getItem(tabsKey)||'[]'),ch.id])).filter(x=>chapters.value.some(c=>c.id===x));sessionStorage.setItem(tabsKey,JSON.stringify(tabs.value));if(route.query.task||route.query.ai)choose('author');if(route.query.jump)await searchJump(ch)}))
+onMounted(()=>run(async()=>{
+ book.value=await api('/projects/'+id);await directory()
+ const selectedBook=book.value!
+ if(!user.shared){try{await layout.read(branch(selectedBook));choose(mode.value,true)}catch{error.value='未能读取个人布局，已使用默认稿纸。'}}
+ const cid=String(route.params.chapter||reading()[id]||'')
+ const requested=route.query.copy
+ let selectedCopy
+ if(requested!==undefined){
+  selectedCopy=typeof requested==='string'&&!user.shared?await copies.get(requested):undefined
+  if(!cid||!selectedCopy||copyChapter(selectedCopy,user.me!.id,branch(selectedBook))!==cid)throw Error('指定的本机副本已不存在或不属于本章。写作台保持只读。')
+  if(selectedCopy.newChapter){
+   const cache=await papers.get(user.me!.id+':'+id)
+   if(!cache||cache.owner!==user.me!.id||cache.base!==branch(selectedBook))throw Error('本章是尚未同步的离线新章，请返回设备页核对或下载。')
+   allowOffline(user.me!.id);user.offline=cache;return
+  }
+ }
+ current.value=cid?chapters.value.find(c=>c.id===cid):chapters.value[0]
+ if(cid&&!current.value)throw Error('此章节已不在当前目录中。为避免误改其他章节，写作台保持只读。')
+ if(!current.value){show('new');return}
+ const ch=current.value
+ await open(chapter(selectedBook,ch.id),typeof requested==='string'?requested:undefined);reading(id,ch.id)
+ const positionKey='desk-position:'+id+':'+ch.id
+ const position=JSON.parse(sessionStorage.getItem(positionKey)||'null') as {scroll:number,anchor?:number}|null
+ rememberPosition=()=>{if(sheet.value&&editor.value)sessionStorage.setItem(positionKey,JSON.stringify({scroll:sheet.value.scrollTop,anchor:editor.value.state.selection.head}))}
+ if(position){
+  if(position.anchor!==undefined&&editor.value)editor.value.commands.setTextSelection(Math.min(position.anchor,editor.value.state.doc.content.size))
+  await nextTick()
+  if(sheet.value)sheet.value.scrollTop=position.scroll
+ }
+ if(!user.shared&&offlineOwner()===user.me!.id){const snapshot=await papers.get(user.me!.id+':'+id);if(snapshot&&snapshot.base===branch(selectedBook)){cached.value=true;await updateCache(draft.value!)}}
+ tabs.value=Array.from(new Set([...JSON.parse(sessionStorage.getItem(tabsKey)||'[]'),ch.id])).filter(x=>chapters.value.some(c=>c.id===x));sessionStorage.setItem(tabsKey,JSON.stringify(tabs.value));if(route.query.task||route.query.ai)choose('author');if(route.query.jump)await searchJump(ch)
+}))
 async function updateCache(d:Draft){
  if(!cached.value||!book.value||!user.me||user.shared)return
  const owner=user.me.id
  if(offlineOwner()!==owner)return
- await cacheDraft(owner+':'+id,branch(book.value),d,{orderVersion:order.value,chapters:chapters.value,volumes:volumes.value,outlines:outlines.value})
+ await cacheDraft(owner+':'+id,branch(book.value),d,{orderVersion:order.value,chapters:chapters.value,volumes:volumes.value})
 }
 watch(draft,d=>{if(d&&cached.value)void updateCache(d).catch(()=>{cached.value=false;error.value='无法更新离线缓存，请重新准备。'})})
 function update(){run(async()=>{const p=branch(book.value!);if(!await flush())throw Error('请先核对并同步当前稿件');if(modal.value==='new'){
@@ -136,7 +173,7 @@ function findChapter(){
  nextTick(()=>findPanel.value?.focus())
 }
 function hotkey(e:KeyboardEvent){if(e.isComposing||composing.value||document.querySelector('dialog[open]'))return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'){e.preventDefault();findChapter();return}if(e.key==='Escape'&&!modal.value){drawer.value='';finding.value=false;if(focus.value)setFocus()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();void flush()}}
-onMounted(()=>{window.addEventListener('keydown',hotkey);window.addEventListener('online',online);window.addEventListener('offline',online)});onBeforeUnmount(()=>{if(current.value){const sheet=document.querySelector<HTMLElement>('.sheet');sessionStorage.setItem('desk-position:'+id+':'+current.value.id,JSON.stringify({scroll:sheet?.scrollTop||0,anchor:editor.value?.state.selection.head}))}window.removeEventListener('keydown',hotkey);window.removeEventListener('online',online);window.removeEventListener('offline',online)})
+onMounted(()=>{window.addEventListener('keydown',hotkey);window.addEventListener('online',online);window.addEventListener('offline',online)});onBeforeUnmount(()=>{window.removeEventListener('keydown',hotkey);window.removeEventListener('online',online);window.removeEventListener('offline',online)})
 function finishSplit(){run(async()=>{split.value=await api(chapter(book.value!,compare.value)+'/draft');modal.value=''})}
 function removeTab(cid:string){tabs.value=tabs.value.filter(t=>t!==cid);sessionStorage.setItem(tabsKey,JSON.stringify(tabs.value))}
 </script>
@@ -153,8 +190,8 @@ function removeTab(cid:string){tabs.value=tabs.value.filter(t=>t!==cid);sessionS
 <div class="grip leftGrip" role="separator" aria-label="调整目录宽度" @pointerdown.prevent="resize('left',$event)"/>
 <section class="paper" v-if="book"><header class="row between"><div class="row labels"><div v-for="tab in tabs" :key="tab" class="row" :class="{chosen:current?.id===tab}"><button class="cut" @click="router.push(base+'/write/'+tab)">{{chapters.find(c=>c.id===tab)?.title}}</button><button v-if="tab!==current?.id" @click="removeTab(tab)" title="关闭标签"><X/></button></div><button @click="show('new')" title="新建章节"><Plus/></button></div><div class="row"><button title="本章查找与替换" @click="findChapter" :disabled="!draft"><Search/></button><RouterLink :to="'/search?book='+id+(current?'&from='+current.id:'')" title="查找" aria-label="全书搜索"><BookOpen/></RouterLink><button @click="finding=false;marks=!marks;collapsedRight=false;split=undefined;if(windowWidth()<1101)drawer='right'" title="批注与书签" :disabled="!draft"><Bookmark/></button><button title="写作布局" @click="show('layout')"><PanelsTopLeft/></button><button title="稿纸设置" @click="show('format')"><SlidersHorizontal/></button></div></header>
 <div class="row wrap panel" v-if="cached&&disconnected"><span>网络已断开 · 本章已准备离线写作</span><button class="outline tiny right" @click="switchOffline">进入离线写作</button></div>
-<p class="error" v-if="problem||error&&!modal" role="alert">{{problem||error}} <button @click="flush" v-if="dirty">重新同步</button></p>
-<div class="sheets"><div class="sheet flexScroll" v-if="current&&editor"><div class="heading"><p>第 {{no}} 章</p><button title="编辑章节" @click="show('rename')"><h1>{{current.title}}</h1><PenLine/></button><small>{{!dirty&&draft?.final_id===draft?.revision_id?'已定稿':'修订稿'}}</small></div><EditorContent :editor="editor" class="manuscript"/></div><button v-else-if="!chapters.length&&!busy" @click="show('new')">新建章节</button><article class="sheet flexScroll" v-if="split"><h2>{{chapters.find(c=>c.id===split?.chapter_id)?.title}} · 只读</h2><div class="prose">{{split.plain_text}}</div></article></div>
+<p class="error" v-if="problem||error&&!modal" role="alert">{{problem||error}} <button @click="flush" v-if="dirty">重新同步</button><button @click="downloadDraft" v-if="dirty">下载当前正文</button></p>
+<div class="sheets"><div ref="sheet" class="sheet flexScroll" v-if="current&&editor"><div class="heading"><p>第 {{no}} 章</p><button title="编辑章节" @click="show('rename')"><h1>{{current.title}}</h1><PenLine/></button><small>{{!dirty&&draft?.final_id===draft?.revision_id?'已定稿':'修订稿'}}</small></div><EditorContent :editor="editor" class="manuscript"/></div><button v-else-if="!chapters.length&&!busy" @click="show('new')">新建章节</button><article class="sheet flexScroll" v-if="split"><h2>{{chapters.find(c=>c.id===split?.chapter_id)?.title}} · 只读</h2><div class="prose">{{split.plain_text}}</div></article></div>
 <Assistance v-if="editor&&draft" ref="assistance" :book="book" :editor="editor" :draft="draft" :dirty="dirty" :composing="composing" :blocked="!!modal||!!conflict||focus||finding" :author="ai" :flush="flush" @view="viewCheck" @apply="render"/>
 <footer class="row"><small>本章 {{words.toLocaleString()}} 字</small><small>{{chapters.length}} 章</small><small v-if="saved">布局已保存</small><button aria-label="本书自动调用" :disabled="busy" @click="show('automatic')"><Sparkles/>辅助</button><button class="right" @click="show('format')">{{size}} px <Type/></button></footer></section>
 <div class="grip rightGrip" role="separator" aria-label="调整助手宽度" @pointerdown.prevent="resize('right',$event)"/>

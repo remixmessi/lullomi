@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Check, Download, ShieldCheck, Upload } from '@lucide/vue'
 import BookRestore from './BookRestore.vue'
 import {
@@ -15,6 +15,7 @@ import {
   type S,
 } from '../../shared/http'
 import Cover from '../../shared/Cover.vue'
+import { session } from '../../shared/session'
 const props = defineProps<{ exporting: boolean }>()
 const { busy, error, run } = useAction(),
   books = ref<Book[]>([]),
@@ -24,6 +25,8 @@ const { busy, error, run } = useAction(),
 const files = ref<{ id: string; label: string }[]>([]),
   plan = ref<{ label: string; url: string; body: object; key: string }[]>([])
 const route = useRoute()
+const router = useRouter()
+const restoreStateKey = 'lullomi.restore.' + (session().me?.id || 'current')
 const mode = ref(route.query.type === 'personal' ? '/me/restores' : '/project-restores'),
   preview = ref<S['RestorePreview']>(),
   file = ref<HTMLInputElement>(),
@@ -34,7 +37,7 @@ const copyTitle = ref(''),
   failure = ref(''),
   requestKey = ref('')
 const personal = computed(() => mode.value === '/me/restores')
-watch(()=>route.query.type,value=>{const next=value==='personal'?'/me/restores':'/project-restores';if(next!==mode.value){mode.value=next;resetPreview()}})
+watch(()=>route.query.type,value=>{const next=value==='personal'?'/me/restores':'/project-restores';if(uncertain.value&&next!==mode.value){void router.replace({query:{...route.query,type:personal.value?'personal':undefined}});return}if(next!==mode.value){mode.value=next;resetPreview()}})
 const count = computed(() => selected.value.length + Number(library.value))
 const labels: Record<string, string> = {
   skill_version: '技能版本',
@@ -98,6 +101,30 @@ function resetPreview() {
   preview.value = undefined
   error.value = failure.value = restored.value = copyTitle.value = requestKey.value = ''
   done.value = uncertain.value = false
+  sessionStorage.removeItem(restoreStateKey)
+}
+function savePendingRestore() {
+  if (!uncertain.value || !preview.value) return
+  sessionStorage.setItem(restoreStateKey, JSON.stringify({
+    mode: mode.value,
+    preview: preview.value,
+    copyTitle: copyTitle.value,
+    requestKey: requestKey.value,
+    uncertain: uncertain.value,
+  }))
+}
+function restorePendingRestore() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(restoreStateKey) || 'null')
+    if (!saved?.uncertain || !saved.preview) return
+    mode.value = saved.mode === '/me/restores' ? '/me/restores' : '/project-restores'
+    preview.value = saved.preview
+    copyTitle.value = String(saved.copyTitle || '')
+    requestKey.value = String(saved.requestKey || '')
+    uncertain.value = true
+  } catch {
+    sessionStorage.removeItem(restoreStateKey)
+  }
 }
 function clear() {
   resetPreview()
@@ -140,29 +167,46 @@ function restore() {
     const body = personal.value
       ? undefined
       : ({ title: copyTitle.value.trim() } satisfies S['RestoreTitle'])
+    let result: S['RestoredLibrary']
     try {
-      const result = await api<S['RestoredLibrary']>(
+      result = await api<S['RestoredLibrary']>(
         mode.value + '/' + preview.value.restore_id + '/commit',
         'POST',
         body,
         undefined,
         requestKey.value,
       )
-      restored.value = personal.value ? '' : result.projects[0]
-      done.value = true
-      uncertain.value = false
     } catch (e) {
       if (e instanceof Problem && e.status < 500) {
-        if (e.status === 404) throw Error('预览已过期或文件不可用，请先核对书架，再重新选择备份。')
+        if (e.status === 404) {
+          uncertain.value = false
+          resetPreview()
+          if (file.value) file.value.value = ''
+          throw Error('预览已过期或文件不可用，请重新选择备份。')
+        }
         if (e.code === 'storage_full') throw Error('文件空间不足，请检查个人空间后重试。')
         if (!uncertain.value) requestKey.value = crypto.randomUUID()
         throw e
       }
       uncertain.value = true
+      savePendingRestore()
       throw Error('未收到恢复回执。请核对书架或使用原请求重新确认恢复结果，避免重复导入。')
     }
-  })
+    restored.value = personal.value ? '' : result.projects[0]
+    done.value = true
+    uncertain.value = false
+    sessionStorage.removeItem(restoreStateKey)
+    if (personal.value) {
+      try {
+        const profile = await api<S['AuthorProfile']>('/me')
+        if (session().me?.id === profile.id) session().me = profile
+      } catch {
+        failure.value = '个人资料已恢复，但偏好刷新失败。重新打开偏好设置时会再次读取。'
+      }
+    }
+})
 }
+onMounted(() => { if (!props.exporting) restorePendingRestore() })
 </script>
 <template>
   <template v-if="exporting">

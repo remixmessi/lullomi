@@ -90,8 +90,9 @@ function navigate(next: typeof view.value, rid = '') {
   error.value = ''
   info.value = ''
   if (id) {
-    const state = { run: rid, dimension: route.query.dimension || '', position: route.query.position || '0' }
-    if (next === 'reading') void router.replace({ query: { ...route.query, run: rid } })
+    const sameRun = String(route.query.run || '') === rid
+    const state = { run: rid, dimension: sameRun ? route.query.dimension || '' : '', position: sameRun ? route.query.position || '0' : '0' }
+    if (next === 'reading') void router.replace({ query: { run: rid, ...(sameRun && route.query.task ? {task: route.query.task} : {}) } })
     sessionStorage.setItem('study-reading:'+String(id), JSON.stringify(state))
   }
   window.scrollTo(0, 0)
