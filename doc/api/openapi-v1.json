@@ -2500,6 +2500,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2560,6 +2568,14 @@
             "name": "X-CSRFToken",
             "in": "header",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -18967,6 +18983,336 @@
           }
         ]
       }
+    },
+    "/api/v1/agents/catalog": {
+      "get": {
+        "operationId": "domains_agents_agent_catalog",
+        "summary": "Agent Catalog",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "default": 0,
+              "title": "Cursor",
+              "type": "integer"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agents/catalog/{definition_id}": {
+      "get": {
+        "operationId": "domains_agents_agent_detail",
+        "summary": "Agent Detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definition_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Definition Id",
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agents/{version_id}/simulate": {
+      "post": {
+        "operationId": "domains_agents_simulate_agent",
+        "summary": "Simulate Agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSimulation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "仅渲染作者提供的样本。没有任务、模型调用、工具执行或作品正文。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSample"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agents/catalog/{definition_id}/actions": {
+      "post": {
+        "operationId": "domains_agents_agent_action",
+        "summary": "Agent Action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definition_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Definition Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentChange"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agents/templates": {
+      "get": {
+        "operationId": "domains_agent_templates_agent_templates",
+        "summary": "Agent Templates",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleTemplates"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agents/teams": {
+      "post": {
+        "operationId": "domains_agent_templates_install_team",
+        "summary": "Install Team",
+        "parameters": [
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -22811,6 +23157,207 @@
         "title": "PatchEntry",
         "type": "object"
       },
+      "AgentSample": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "draft": {
+            "maxLength": 100000,
+            "title": "Draft",
+            "type": "string"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 100,
+            "title": "Variables",
+            "type": "object"
+          },
+          "workflow_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Version Id"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "maxLength": 405,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          }
+        },
+        "required": [
+          "instruction",
+          "draft"
+        ],
+        "title": "AgentSample",
+        "type": "object"
+      },
+      "AgentAction": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "copy",
+              "disable",
+              "enable",
+              "archive",
+              "restore",
+              "delete",
+              "purge"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "basis": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Basis",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "retain_history": {
+            "default": false,
+            "title": "Retain History",
+            "type": "boolean"
+          },
+          "confirm_purge": {
+            "default": false,
+            "title": "Confirm Purge",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "basis"
+        ],
+        "title": "AgentAction",
+        "type": "object"
+      },
+      "RoleBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "skill_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Skill Ids",
+            "type": "array"
+          },
+          "model_profile_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile Id"
+          }
+        },
+        "title": "RoleBinding",
+        "type": "object"
+      },
+      "RoleSet": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 130,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "bindings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoleBinding"
+            },
+            "propertyNames": {
+              "enum": [
+                "outline",
+                "writer",
+                "continuity",
+                "style"
+              ]
+            },
+            "title": "Bindings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "RoleSet",
+        "type": "object"
+      },
       "ApiError": {
         "type": "object",
         "properties": {
@@ -23483,6 +24030,374 @@
           "next_cursor"
         ]
       },
+      "AgentCatalogEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lock_version": {
+            "type": "integer"
+          },
+          "definition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "version_count": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "flow_count": {
+            "type": "integer"
+          },
+          "task_counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "lock_version",
+          "definition_id",
+          "title",
+          "project_id",
+          "version",
+          "version_count",
+          "updated_at",
+          "state",
+          "issues",
+          "flow_count",
+          "task_counts"
+        ]
+      },
+      "AgentCatalog": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentCatalogEntry"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
+      },
+      "AgentFlowRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "node": {
+            "type": "string"
+          },
+          "agent_version": {
+            "type": "integer"
+          },
+          "input_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "requires_binding": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "version",
+          "node",
+          "agent_version",
+          "input_names",
+          "project_id",
+          "requires_binding"
+        ]
+      },
+      "AgentTaskRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "branch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chapter_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "flow_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queue_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "agent_versions": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "kind",
+          "project_id",
+          "branch_id",
+          "chapter_id",
+          "flow_version_id",
+          "queue_reason",
+          "updated_at",
+          "agent_versions"
+        ]
+      },
+      "AgentDetail": {
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentVersionDetail"
+            }
+          },
+          "unavailable_versions": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "state": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "flows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentFlowRef"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentTaskRef"
+            }
+          }
+        },
+        "required": [
+          "versions",
+          "unavailable_versions",
+          "state",
+          "basis",
+          "issues",
+          "flows",
+          "tasks"
+        ]
+      },
+      "AgentChange": {
+        "type": "object",
+        "properties": {
+          "definition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition_id",
+          "state"
+        ]
+      },
+      "AgentSimulation": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "model_source": {
+            "type": "string"
+          },
+          "model_label": {
+            "type": "string"
+          },
+          "context_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "declared_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "prompt",
+          "skills",
+          "model_source",
+          "model_label",
+          "context_sources",
+          "declared_tools"
+        ]
+      },
+      "RoleTemplate": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "context_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "type",
+          "prompt",
+          "context_sources"
+        ]
+      },
+      "RoleTemplates": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleTemplate"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "TeamReceipt": {
+        "type": "object",
+        "properties": {
+          "workflow_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "versions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "workflow_version_id",
+          "versions"
+        ]
+      },
       "AgentModel": {
         "type": "object",
         "properties": {
@@ -23583,6 +24498,36 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "model_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent_version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "declared_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skill_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -23598,7 +24543,12 @@
           "dependencies",
           "skill_ids",
           "rounds",
-          "agent_version_id"
+          "agent_version_id",
+          "model_source",
+          "agent_title",
+          "agent_version",
+          "declared_tools",
+          "skill_labels"
         ]
       },
       "ContextPreview": {

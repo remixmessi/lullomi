@@ -1,4 +1,4 @@
--- 适用独立 01 设计库、0001 或 0003 迁移库及已执行 05 的手动库。合成记录成功时也回滚。
+-- 适用独立 01 设计库、0001 至 0004 迁移库及已执行 05 或 06 的手动对照库。合成记录成功时也回滚。
 -- 遇到异常应立即停止。交互式客户端里若仍处于失败事务，先执行 ROLLBACK。
 BEGIN;
 SET LOCAL search_path TO lullomi, pg_catalog;
@@ -50,13 +50,30 @@ BEGIN
             RAISE EXCEPTION '% 存在缺少说明的列',r.relname;
         END IF;
     END LOOP;
-    IF total - (to_regclass('lullomi.rate_limit_bucket') IS NOT NULL)::integer <> 99 THEN
-        RAISE EXCEPTION '除限流表外应有 99 张基线表，实有 % 张总表',total;
+    IF total - (to_regclass('lullomi.rate_limit_bucket') IS NOT NULL)::integer
+             - (to_regclass('lullomi.agent_definition') IS NOT NULL)::integer <> 99 THEN
+        RAISE EXCEPTION '除限流表和智能体主表外应有 99 张基线表，实有 % 张总表',total;
     END IF;
     IF to_regclass('lullomi.rate_limit_bucket') IS NOT NULL THEN
         IF to_regclass('lullomi.rate_limit_bucket_window_idx') IS NULL
            OR to_regclass('lullomi.ix_task_event_owner_started') IS NULL THEN
             RAISE EXCEPTION '缺少限流窗口或按作者查询任务启动事件的索引';
+        END IF;
+    END IF;
+    IF to_regclass('lullomi.agent_definition') IS NOT NULL THEN
+        IF to_regclass('lullomi.ix_agent_catalog') IS NULL THEN
+            RAISE EXCEPTION '缺少智能体目录索引';
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM agent_definition d LEFT JOIN agent_version v ON v.id=d.current_version_id
+            WHERE (d.id,d.owner_id,d.project_id,d.version,d.title,d.schema_version,d.definition)
+                IS DISTINCT FROM (v.definition_id,v.owner_id,v.project_id,v.version,v.title,v.schema_version,v.definition)
+        ) OR EXISTS (
+            SELECT 1 FROM agent_version v LEFT JOIN agent_definition d ON d.id=v.definition_id
+            WHERE (v.owner_id,v.project_id) IS DISTINCT FROM (d.owner_id,d.project_id)
+                OR v.version>d.version
+        ) THEN
+            RAISE EXCEPTION '智能体当前配置与最新快照、作者或作用域不一致';
         END IF;
     END IF;
 END;
@@ -83,6 +100,8 @@ DECLARE
     run uuid := gen_random_uuid();
     report uuid := gen_random_uuid();
     finding uuid := gen_random_uuid();
+    agent_key uuid := gen_random_uuid();
+    snapshot_key uuid := gen_random_uuid();
     a asset%ROWTYPE;
 BEGIN
     PERFORM set_config('lullomi.actor_id','',true);
@@ -141,6 +160,34 @@ BEGIN
     UPDATE asset SET is_enabled=true WHERE id=article;
     INSERT INTO project(id,owner_id,title,main_branch_id,status) VALUES(book,author_a,'样书',main,'writing');
     INSERT INTO branch(id,owner_id,project_id,name) VALUES(main,author_a,book,'主线'),(other_branch,author_a,book,'对照');
+    IF to_regclass('lullomi.agent_definition') IS NOT NULL THEN
+        INSERT INTO agent_definition(id,owner_id,title,schema_version,definition,version,current_version_id)
+            VALUES(agent_key,author_a,'校读',1,'{"prompt":"检查句式"}',1,snapshot_key);
+        BEGIN
+            INSERT INTO agent_version(id,owner_id,definition_id,project_id,version,title,schema_version,definition)
+                VALUES(snapshot_key,author_a,agent_key,book,1,'校读',1,'{"prompt":"检查句式"}');
+            RAISE EXCEPTION '个人智能体接受了作品专用快照';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+        INSERT INTO agent_version(id,owner_id,definition_id,version,title,schema_version,definition)
+            VALUES(snapshot_key,author_a,agent_key,1,'校读',1,'{"prompt":"检查句式"}');
+        BEGIN
+            UPDATE agent_version SET definition='{"prompt":"改写快照"}' WHERE id=snapshot_key;
+            RAISE EXCEPTION '智能体快照可原地改写';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+        BEGIN
+            UPDATE agent_definition SET definition='{"prompt":"越过快照"}' WHERE id=agent_key;
+            SET CONSTRAINTS ALL IMMEDIATE;
+            RAISE EXCEPTION '智能体主表接受了不一致的当前配置';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+        UPDATE agent_definition SET is_deleted=true WHERE id=agent_key;
+        IF NOT EXISTS (SELECT 1 FROM agent_definition WHERE id=agent_key AND NOT is_enabled
+                       AND is_deleted AND deleted_by=author_a AND access_version=2) THEN
+            RAISE EXCEPTION '智能体回收状态或授权代次异常';
+        END IF;
+    END IF;
     INSERT INTO chapter(id,owner_id,project_id,branch_id,title,sort_key)
         VALUES (ch1,author_a,book,main,'重名章',1),(ch2,author_a,book,main,'重名章',2);
     INSERT INTO revision(id,owner_id,project_id,branch_id,chapter_id,seq,content_json,plain_text,schema_version,checksum,origin,word_count)

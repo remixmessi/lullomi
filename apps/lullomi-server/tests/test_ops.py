@@ -91,6 +91,7 @@ def test_purge(model, django_capture_on_commit_callbacks, settings, monkeypatch)
     a = model
     a.call("POST", a.b + "/tasks", a.payload, 202)
     tick()
+    a.call("POST", "/agents", {"title": "注销测试", "definition": {"prompt": "试写"}})
     other = Author("retained").book()
     with django_capture_on_commit_callbacks(execute=True):
         a.call("POST", "/me/exports", {})
@@ -107,6 +108,8 @@ def test_purge(model, django_capture_on_commit_callbacks, settings, monkeypatch)
     directory = settings.FILES / a.id
     with transaction.atomic():
         assert purge()
+        assert not m.AgentDefinition.objects.filter(owner_id=a.id).exists()
+        assert not m.AgentVersion.objects.filter(owner_id=a.id).exists()
         assert directory.is_dir()
         transaction.set_rollback(True)
     assert directory.is_dir() and m.Revision.objects.filter(owner_id=a.id).exists()
@@ -317,6 +320,12 @@ def test_personal_library_rebinding(model):
     )
     result = other.call("POST", "/me/restores/" + preview["restore_id"] + "/commit", {})
     copy = m.AgentVersion.objects.get(owner_id=other.id)
+    parent = m.AgentDefinition.objects.get(owner_id=other.id, pk=copy.definition_id)
+    assert (
+        parent.current_version_id == copy.id
+        and parent.definition == copy.definition
+        and parent.definition["prompt"] == "写黄昏"
+    )
     assert (
         copy.definition["skill_ids"] == [str(m.SkillVersion.objects.get(owner_id=other.id).id)]
         and "model_profile_id" not in copy.definition

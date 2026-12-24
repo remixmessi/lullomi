@@ -162,7 +162,7 @@ def test_backup_time_gate_and_manual_queue(author, monkeypatch, settings, tmp_pa
     assert maintenance.backup(daily=True) and len(calls) == 3
 
 
-@pytest.mark.parametrize("failure", ["purge", "expire_files", "retry_backups"])
+@pytest.mark.parametrize("failure", ["purge", "purge_agents", "expire_files", "retry_backups"])
 def test_maintenance_independent(failure, settings, monkeypatch, tmp_path):
     from domains.management.commands import worker
 
@@ -176,11 +176,12 @@ def test_maintenance_independent(failure, settings, monkeypatch, tmp_path):
 
     from functools import partial
 
-    for name in ("purge", "expire_files", "retry_backups", "backup"):
+    for name in ("purge", "purge_agents", "expire_files", "retry_backups", "backup"):
         monkeypatch.setattr(worker, name, partial(run, name))
     worker.maintain()
     assert calls == [
         ("purge", False),
+        ("purge_agents", False),
         ("expire_files", False),
         ("retry_backups", False),
         ("backup", True),

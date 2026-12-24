@@ -3835,6 +3835,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent Catalog */
+        get: operations["domains_agents_agent_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/catalog/{definition_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent Detail */
+        get: operations["domains_agents_agent_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{version_id}/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Agent
+         * @description 仅渲染作者提供的样本。没有任务、模型调用、工具执行或作品正文。
+         */
+        post: operations["domains_agents_simulate_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/catalog/{definition_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Agent Action */
+        post: operations["domains_agents_agent_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent Templates */
+        get: operations["domains_agent_templates_agent_templates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install Team */
+        post: operations["domains_agent_templates_install_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5301,6 +5406,65 @@ export interface components {
             /** Display Number */
             display_number?: string | null;
         };
+        /** AgentSample */
+        AgentSample: {
+            /** Instruction */
+            instruction: string;
+            /** Draft */
+            draft: string;
+            /** Variables */
+            variables?: {
+                [key: string]: string;
+            };
+            /** Workflow Version Id */
+            workflow_version_id?: string | null;
+            /** Node Id */
+            node_id?: string | null;
+        };
+        /** AgentAction */
+        AgentAction: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "copy" | "disable" | "enable" | "archive" | "restore" | "delete" | "purge";
+            /** Basis */
+            basis: string;
+            /** Version Id */
+            version_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /**
+             * Retain History
+             * @default false
+             */
+            retain_history: boolean;
+            /**
+             * Confirm Purge
+             * @default false
+             */
+            confirm_purge: boolean;
+        };
+        /** RoleBinding */
+        RoleBinding: {
+            /** Skill Ids */
+            skill_ids?: string[];
+            /** Model Profile Id */
+            model_profile_id?: string | null;
+        };
+        /** RoleSet */
+        RoleSet: {
+            /** Title */
+            title: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Bindings */
+            bindings?: {
+                [key: string]: components["schemas"]["RoleBinding"];
+            };
+        };
         ApiError: {
             code: string;
             message: string;
@@ -5482,6 +5646,99 @@ export interface components {
             items: components["schemas"]["AgentVersionDetail"][];
             next_cursor: number | null;
         };
+        AgentCatalogEntry: {
+            /** Format: uuid */
+            id: string;
+            lock_version: number;
+            /** Format: uuid */
+            definition_id: string;
+            title: string;
+            /** Format: uuid */
+            project_id: string | null;
+            version: number;
+            version_count: number;
+            /** Format: date-time */
+            updated_at: string;
+            state: string;
+            issues: string[];
+            flow_count: number;
+            task_counts: {
+                [key: string]: number;
+            };
+        };
+        AgentCatalog: {
+            items: components["schemas"]["AgentCatalogEntry"][];
+            next_cursor: number | null;
+        };
+        AgentFlowRef: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            version: number;
+            node: string;
+            agent_version: number;
+            input_names: string[];
+            /** Format: uuid */
+            project_id: string | null;
+            requires_binding: boolean;
+        };
+        AgentTaskRef: {
+            /** Format: uuid */
+            id: string;
+            status: string;
+            kind: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            branch_id: string;
+            /** Format: uuid */
+            chapter_id: string | null;
+            /** Format: uuid */
+            flow_version_id: string;
+            queue_reason: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            agent_versions: number[];
+        };
+        AgentDetail: {
+            versions: components["schemas"]["AgentVersionDetail"][];
+            unavailable_versions: number[];
+            state: string;
+            basis: string;
+            issues: string[];
+            flows: components["schemas"]["AgentFlowRef"][];
+            tasks: components["schemas"]["AgentTaskRef"][];
+        };
+        AgentChange: {
+            /** Format: uuid */
+            definition_id: string;
+            state: string;
+        };
+        AgentSimulation: {
+            prompt: string;
+            skills: string[];
+            model_source: string;
+            model_label: string;
+            context_sources: string[];
+            declared_tools: string[];
+        };
+        RoleTemplate: {
+            key: string;
+            title: string;
+            type: string;
+            prompt: string;
+            context_sources: string[];
+        };
+        RoleTemplates: {
+            items: components["schemas"]["RoleTemplate"][];
+        };
+        TeamReceipt: {
+            /** Format: uuid */
+            workflow_version_id: string;
+            versions: {
+                [key: string]: string;
+            };
+        };
         AgentModel: {
             /** Format: uuid */
             model_profile_id: string;
@@ -5508,6 +5765,11 @@ export interface components {
             rounds: number;
             /** Format: uuid */
             agent_version_id: string | null;
+            model_source: string | null;
+            agent_title: string | null;
+            agent_version: number | null;
+            declared_tools: string[];
+            skill_labels: string[];
         };
         ContextPreview: {
             /** Format: uuid */
@@ -9343,6 +9605,7 @@ export interface operations {
             query?: never;
             header: {
                 "X-CSRFToken": string;
+                "Idempotency-Key"?: string;
             };
             path?: never;
             cookie?: never;
@@ -9378,6 +9641,7 @@ export interface operations {
             query?: never;
             header: {
                 "X-CSRFToken": string;
+                "Idempotency-Key"?: string;
             };
             path: {
                 version_id: string;
@@ -17559,6 +17823,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterChange"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_agents_agent_catalog: {
+        parameters: {
+            query?: {
+                cursor?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCatalog"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_agents_agent_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                definition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDetail"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_agents_simulate_agent: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+            };
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentSample"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSimulation"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_agents_agent_action: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                definition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAction"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentChange"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_agent_templates_agent_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleTemplates"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_agent_templates_install_team: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleSet"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamReceipt"];
                 };
             };
             /** @description 业务错误 */

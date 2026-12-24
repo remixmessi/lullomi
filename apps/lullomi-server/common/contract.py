@@ -5,6 +5,8 @@ from ninja import NinjaAPI
 from .projections import projections, request_projections
 
 IDEMPOTENT = {
+    "templates_install_team",
+    "agent_action",
     "compose_plan",
     "redo_plan",
     "rolling",
@@ -101,7 +103,12 @@ class ContractAPI(NinjaAPI):
                     and method == "post"
                 ):
                     header("Idempotency-Key")
-                if name in ("new_project", "new_chapter", "submit_skill", "submit_workflow"):
+                if oid in ("new_agents", "version_agents") or name in (
+                    "new_project",
+                    "new_chapter",
+                    "submit_skill",
+                    "submit_workflow",
+                ):
                     header("Idempotency-Key", False)
                 if oid in (
                     "domains_api_update_project",
@@ -305,6 +312,84 @@ def core_responses(schemas):
         },
     )
     paged("AgentVersionList", agent_version)
+    catalog_entry = define(
+        "AgentCatalogEntry",
+        stamp
+        | {
+            "definition_id": uid,
+            "title": text,
+            "project_id": optional_id,
+            "version": number,
+            "version_count": number,
+            "updated_at": {"type": "string", "format": "date-time"},
+            "state": text,
+            "issues": array(text),
+            "flow_count": number,
+            "task_counts": {"type": "object", "additionalProperties": number},
+        },
+    )
+    paged("AgentCatalog", catalog_entry)
+    flow_ref = define(
+        "AgentFlowRef",
+        {
+            "id": uid,
+            "title": text,
+            "version": number,
+            "node": text,
+            "agent_version": number,
+            "input_names": array(text),
+            "project_id": optional_id,
+            "requires_binding": boolean,
+        },
+    )
+    task_ref = define(
+        "AgentTaskRef",
+        {
+            "id": uid,
+            "status": text,
+            "kind": text,
+            "project_id": uid,
+            "branch_id": uid,
+            "chapter_id": optional_id,
+            "flow_version_id": uid,
+            "queue_reason": nullable,
+            "updated_at": {"type": "string", "format": "date-time"},
+            "agent_versions": array(number),
+        },
+    )
+    define(
+        "AgentDetail",
+        {
+            "versions": array(agent_version),
+            "unavailable_versions": array(number),
+            "state": text,
+            "basis": text,
+            "issues": array(text),
+            "flows": array(flow_ref),
+            "tasks": array(task_ref),
+        },
+    )
+    define("AgentChange", {"definition_id": uid, "state": text})
+    define(
+        "AgentSimulation",
+        {
+            "prompt": text,
+            "skills": array(text),
+            "model_source": text,
+            "model_label": text,
+            "context_sources": array(text),
+            "declared_tools": array(text),
+        },
+    )
+    template = define(
+        "RoleTemplate",
+        {"key": text, "title": text, "type": text, "prompt": text, "context_sources": array(text)},
+    )
+    define("RoleTemplates", {"items": array(template)})
+    define(
+        "TeamReceipt",
+        {"workflow_version_id": uid, "versions": {"type": "object", "additionalProperties": uid}},
+    )
     node_model = define(
         "AgentModel",
         {
@@ -331,6 +416,11 @@ def core_responses(schemas):
             "skill_ids": array(uid),
             "rounds": number,
             "agent_version_id": optional_id,
+            "model_source": nullable,
+            "agent_title": nullable,
+            "agent_version": {"type": ["integer", "null"]},
+            "declared_tools": array(text),
+            "skill_labels": array(text),
         },
     )
     define(
@@ -503,4 +593,10 @@ def core_responses(schemas):
         "new_agents": "AgentVersionDetail",
         "version_agents": "AgentVersionDetail",
         "list_agents": "AgentVersionList",
+        "domains_agents_agent_catalog": "AgentCatalog",
+        "domains_agents_simulate_agent": "AgentSimulation",
+        "domains_agent_templates_install_team": "TeamReceipt",
+        "domains_agent_templates_agent_templates": "RoleTemplates",
+        "domains_agents_agent_detail": "AgentDetail",
+        "domains_agents_agent_action": "AgentChange",
     }
