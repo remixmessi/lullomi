@@ -1831,6 +1831,68 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/imports/cancel-empty": {
+      "delete": {
+        "operationId": "domains_api_cancel_empty_import_project",
+        "summary": "Cancel Empty Import Project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "取消尚未创建预览任务的新书导入，锁内复核作品仍为空。",
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/imports/{job_id}": {
       "delete": {
         "operationId": "domains_files_cancel_import",
@@ -17039,68 +17101,6 @@
             }
           }
         },
-        "security": [
-          {
-            "DeviceAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/imports/cancel-empty": {
-      "delete": {
-        "operationId": "domains_api_cancel_empty_import_project",
-        "summary": "Cancel Empty Import Project",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            },
-            "required": true
-          },
-          {
-            "name": "X-CSRFToken",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatusResult"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "业务错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "description": "取消尚未创建预览任务的新书导入，锁内复核作品仍为空。",
         "security": [
           {
             "DeviceAuth": []

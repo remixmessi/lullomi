@@ -52,6 +52,10 @@ git status --short --untracked-files=all
 
 分支可用 `feat/`、`fix/`、`docs/`。提交标题用中文说明影响，例如 `fix(manuscript) 避免离线重放重复建章 SD-03`。若已启用 CI，核对最新提交的实际检查结果和评审意见。排队、跳过或仅存在工作流文件都不能记作通过。外部提交的检查使用隔离环境和合成数据，不提供站点密钥、私有卷或生产连接。
 
+## 持续集成
+
+[CI 工作流](.github/workflows/ci.yml)在 PR 目标为 `main` 或 `main` 收到推送时自动运行。工作流进入默认分支后，也可在 Actions 页面手动触发。`Backend` 使用临时 PostgreSQL 运行 Ruff、Django、迁移差异、OpenAPI 快照和 pytest 检查。`Web` 检查 OpenAPI 生成类型，运行 Vitest 和包含类型检查的生产构建。复现失败可用[后端服务验证](apps/lullomi-server/README.md#服务验证)和 [Web 联调入口](apps/lullomi-web/README.md#联调入口)的命令。
+
 ## 交付说明与记录去向
 
 本地交付说明和 PR 正文可共用下表。按需填写，命令和证据使用仓库相对路径。

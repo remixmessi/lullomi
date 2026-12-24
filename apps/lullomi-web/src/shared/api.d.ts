@@ -536,6 +536,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/imports/cancel-empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Empty Import Project
+         * @description 取消尚未创建预览任务的新书导入，锁内复核作品仍为空。
+         */
+        delete: operations["domains_api_cancel_empty_import_project"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/imports/{job_id}": {
         parameters: {
             query?: never;
@@ -3502,26 +3522,6 @@ export interface paths {
         head?: never;
         /** Update Project */
         patch: operations["domains_api_update_project"];
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/imports/cancel-empty": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Cancel Empty Import Project
-         * @description 取消尚未创建预览任务的新书导入，锁内复核作品仍为空。
-         */
-        delete: operations["domains_api_cancel_empty_import_project"];
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{project_id}/restore": {
@@ -8971,6 +8971,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_api_cancel_empty_import_project: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "If-Match": string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusResult"];
                 };
             };
             /** @description 业务错误 */
@@ -16682,40 +16716,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookSettings"];
-                };
-            };
-            /** @description 业务错误 */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    domains_api_cancel_empty_import_project: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-CSRFToken": string;
-                "If-Match": string;
-            };
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StatusResult"];
                 };
             };
             /** @description 业务错误 */

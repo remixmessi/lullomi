@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/lullomi-server
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: lullomi_ci
+          POSTGRES_USER: lullomi_ci
+          POSTGRES_PASSWORD: lullomi_ci
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U lullomi_ci -d lullomi_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGDATABASE: lullomi_ci
+      PGUSER: lullomi_ci
+      PGPASSWORD: lullomi_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: apps/lullomi-server/uv.lock
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Check formatting and lint
+        run: |
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+      - name: Check Django and migration consistency
+        env:
+          DJANGO_SETTINGS_MODULE: config.test_settings
+        run: |
+          uv run --locked python manage.py check
+          uv run --locked python manage.py makemigrations --check --dry-run
+      - name: Check OpenAPI snapshot
+        env:
+          DJANGO_SETTINGS_MODULE: config.test_settings
+        run: |
+          contract_file=$(mktemp)
+          uv run --locked python manage.py export_contract "$contract_file"
+          diff -u ../../doc/api/openapi-v1.json "$contract_file"
+      - name: Run backend tests
+        run: uv run --locked python -m pytest -q
+
+  web:
+    name: Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/lullomi-web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/lullomi-web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Check generated API types
+        run: |
+          npm run api
+          git diff --exit-code -- src/shared/api.d.ts
+      - name: Run Web unit tests
+        run: npm test
+      - name: Build Web
+        run: npm run build
