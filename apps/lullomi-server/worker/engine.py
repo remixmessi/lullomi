@@ -79,8 +79,8 @@ def check_queue_capacity(uid, *, extraction=False) -> bool:
 
 def submit(uid, params, kind, key, b=None, study=None, chapter=None, rev=None):
     params = params.copy()
-    params["access_version"] = authorization(uid, b.project_id if b else None, params)
     lock_author(uid)
+    params["access_version"] = authorization(uid, b.project_id if b else None, params)
     available = check_queue_capacity(uid, extraction=kind == "extract")
     t = add(
         m.Task,
@@ -127,11 +127,24 @@ def binding_versions(uid, pid, refs: dict) -> list:
         ids.discard(None)
         if not ids:
             continue
-        bindings = list(
-            active(cls, owner_id=uid, id__in=ids)
-            .order_by("id")
-            .values_list("id", "project_id", "lock_version")
-        )
+        qs = active(cls, owner_id=uid, id__in=ids).order_by("id")
+        if cls == m.AgentVersion:
+            from domains.agents import available_versions
+
+            heads = m.AgentDefinition.objects.filter(owner_id=uid, id=OuterRef("definition_id"))
+            qs = (
+                available_versions(uid)
+                .filter(id__in=ids)
+                .order_by("id")
+                .annotate(access=Subquery(heads.values("access_version")))
+            )
+            # 初始代次沿用旧摘要，追加版本不改变授权。撤权后即使重新启用也不重用旧摘要。
+            bindings = [
+                row[:3] if row[3] == 1 else row
+                for row in qs.values_list("id", "project_id", "lock_version", "access")
+            ]
+        else:
+            bindings = list(qs.values_list("id", "project_id", "lock_version"))
         require(
             len(bindings) == len(ids) and all(row[1] in (None, pid) for row in bindings),
             409,

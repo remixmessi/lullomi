@@ -2,7 +2,7 @@
 
 [设计目录](./README.md) · REST 与 SSE 契约及实现说明 · [数据库详细设计](./03-数据库详细设计.md) · [后端交付要求](./14-后端交付与验收清单.md)
 
-当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。221 条路径、272 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
+当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。228 条路径、279 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
 
 ## Web 联调契约
 
@@ -264,6 +264,25 @@
 ~~~
 
 显式映射 `gate.approved` 可取得确认文本。省略下游映射时，已被作者改写的原输入从默认传递内容移除，原输出仍可回看。确认只继续当前任务，采纳、定稿仍各需作者操作。
+
+### 3.2 智能体目录、样本与角色套件
+
+统一前缀为 `/api/v1`。目录和生命周期使用定义 ID，工作流、演算和追加版本使用版本 ID。以下接口要求登录，POST 沿用 CSRF 校验。
+
+| 操作 | 请求和结果 |
+| --- | --- |
+| `GET /agents/catalog` | 先限定作者与有效父作品、排除已确认彻底删除的定义，再按 `definition_id` 取最新一版。按更新时间倒序、定义 ID 排序，`cursor` 从 0 起，`limit` 默认 50，范围 1～200。含最新版本、版本数、范围、状态、依赖问题、引用流程版本数和分状态任务数。原 `GET /agents` 继续返回启用且未删除的各版本 |
+| `GET /agents/catalog/{definition_id}` | `versions` 降序排列，`unavailable_versions` 列出停用或已删除的版本号。返回 `state`、`issues`、操作基准 `basis`、含节点路径与输入变量名的 `flows` 及任务摘要 `tasks`。任务内容与轨迹仍由原任务接口独立鉴权 |
+| `POST /agents`、`POST /agents/{version_id}/versions` | 保留旧请求体，支持可选 `Idempotency-Key`。引用本人可用且范围匹配的技能及已授权模型。追加提交当前最新版 ID，保留作品范围。停用期间可以追加修复版，保存后仍停用。旧基准返回 `409 version_conflict` |
+| `POST /agents/catalog/{definition_id}/actions` | 必传 `Idempotency-Key`、`action` 与 `basis`。支持 `copy/disable/enable/archive/restore/delete/purge`。复制指定 `version_id`、`title`，省略 `project_id` 保持原范围，显式 null 表示个人通用。作品专用角色仅可在原书复制。有引用时 `delete` 和 `purge` 均须传 `retain_history=true`。返回目标定义 ID 和状态 |
+| `POST /agents/{version_id}/simulate` | 传 `instruction`、`draft`，可选字符串映射 `variables`。单节点演算同时传 `workflow_version_id` 与展开后的 `node_id`。显式映射需填全，保留变量 `draft` 和 `instruction` 不可覆盖。返回提示词、技能文本、模型来源与名称、资料类别和工具声明。只读且不派发 |
+| `GET /agents/templates`、`POST /agents/teams` | 模板含四个角色的标识、名称、类型、提示词和资料范围。创建套件必传幂等键和 `title`，可选 `project_id` 及按 `outline/writer/continuity/style` 设置的 `bindings`。各角色可绑定 `model_profile_id` 和 `skill_ids`。原子返回四个角色版本 ID 和 `workflow_version_id` |
+
+`delete` 将全部版本移入回收站，状态为 `deleted`。`restore` 后为 `disabled`。只有回收站的角色可用 `purge`，须传布尔值 `confirm_purge=true`，其他动作省略此字段。未确认或误传字段返回 422。成功返回 `definition_id` 和 `state=purged`。提交后即不可恢复，目录与详情不可见，新键重复请求返回 404。即便后台已清理，原作者仍可用原键和原请求体重放该回执。
+
+同键同请求重放，异请求返回 `409 idempotency_conflict`。缺少必填键返回 `422 missing_idempotency_key`。跨作者、失效父项或不可用绑定返回 404，模型地址未授权返回 403。基准变化、非法状态、未确认引用和启用时最新依赖失效分别返回 409 的 `version_conflict`、`invalid_transition`、`agent_referenced`、`binding_changed`。版本内容、状态和可见引用变化后请刷新。任务状态推进本身不改变操作基准。管理操作不新增任务事件，原任务按既有 SSE 和轨迹接口回看。
+
+单章预览的 `nodes` 增加 `agent_title`、`agent_version`、`skill_labels`、`declared_tools`。实际授权以 `tools` 为准。`model_source` 依次对应 `candidate` 逐稿指定、`override` 本次覆盖、`node` 节点指定、`agent` 角色默认、`task` 任务模型。未调用模型的节点返回 null。
 
 ## 4. 事件、冲突与失败
 

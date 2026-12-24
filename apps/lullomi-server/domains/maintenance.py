@@ -13,8 +13,8 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.sessions.models import Session
-from django.db import connection, transaction
-from django.db.models import Q
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils.timezone import now
 
 from common.db import SYSTEM, Problem, active, actor, add, change, encode, require
@@ -385,6 +385,89 @@ def preview_referenced(obj):
             for model in (m.Asset, m.StudyVersion, m.ExportJob)
         )
     )
+
+
+def agent_purge_requests(uid):
+    # 只有作者确认后的不可变审计记录可以授权清理。偏好、导入包不作为依据。
+    return active(
+        m.AuditEvent,
+        actor_id=uid,
+        created_by=uid,
+        action="agent_purge",
+        target_kind="agent",
+        target_id__isnull=False,
+        outcome="success",
+    )
+
+
+def purge_agents():
+    """清理已确认彻底删除的智能体。每个定义独立提交，失败后下轮可重试。"""
+    confirmed = agent_purge_requests(OuterRef("owner_id")).filter(target_id=OuterRef("id"))
+    # 确认后即使作品进入回收站，维护任务仍可按原归属完成清理。
+    owned_projects = m.Project.objects.filter(owner_id=OuterRef("owner_id")).values("id")
+    pending = (
+        m.AgentDefinition.objects.filter(
+            is_deleted=True, owner_id__in=active(m.Account, account_kind="author").values("id")
+        )
+        .filter(Q(project_id=None) | Q(project_id__in=owned_projects))
+        .filter(Exists(confirmed))
+        .values_list("owner_id", "id", "project_id")[:50]
+    )
+    cleaned = False
+    for uid, key, pid in pending:
+        try:
+            if _purge_agent(uid, key, pid):
+                cleaned = True
+        except DatabaseError as exc:
+            logging.getLogger(__name__).warning(
+                "agent cleanup pending id=%s error=%s", key, type(exc).__name__
+            )
+    return cleaned
+
+
+def _purge_agent(uid, key, pid):
+    with actor(SYSTEM):
+        # 沿用作者确认时的加锁顺序，先锁作品，再锁作者。
+        if (
+            pid
+            and not m.Project.objects.filter(owner_id=uid, pk=pid)
+            .select_for_update(skip_locked=True)
+            .exists()
+        ):
+            return False
+        if (
+            not active(m.Account, pk=uid, account_kind="author")
+            .select_for_update(skip_locked=True)
+            .exists()
+        ):
+            return False
+        receipt = agent_purge_requests(uid).filter(target_id=key).first()
+        if not receipt:
+            return False
+        head = (
+            m.AgentDefinition.objects.select_for_update()
+            .filter(
+                pk=key,
+                owner_id=uid,
+                project_id=pid,
+                is_deleted=True,
+                is_enabled=False,
+                updated_at__lte=receipt.created_at,
+            )
+            .first()
+        )
+        if not head:
+            return False
+        versions = m.AgentVersion.objects.filter(owner_id=uid, definition_id=key)
+        rows = list(versions.select_for_update().only("project_id", "updated_at"))
+        if not rows or any(r.project_id != pid or r.updated_at > receipt.created_at for r in rows):
+            return False
+        # 保留流程定义、技能、任务快照与候选，只清理指向这些版本的关系行。
+        for model in (m.FlowBinding, m.SkillGrant):
+            model.objects.filter(owner_id=uid, agent_version_id__in=[r.id for r in rows]).delete()
+        versions.delete()
+        head.delete()
+        return True
 
 
 def purge():

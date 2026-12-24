@@ -2,6 +2,26 @@
 
 [运行说明](../apps/lullomi-web/README.md) · [后端交接](./16-后端接口交接.md) · [第二版原型](./UI原型/第二版/README.md) · [142 张图与验收对照](./18-Web原型与验收对照.md) · [验收用例](./11-测试与验收.md) · [部署](../deploy/README.md)
 
+## 2026-12-24 智能体删除与刷新（SD-24，原型 36、37）
+
+[智能体管理](../apps/lullomi-web/src/features/ai/AgentManager.vue)将回收站与普通目录分开。仅剩回收项时打开空白配置，主动进入回收站后支持两种刷新、恢复和彻底删除。删除前展示版本与引用，彻底删除须勾选不可恢复确认。
+
+AM 合成数据，Chrome、同源 ASGI、独立 Worker、临时 PostgreSQL 和回环模拟模型。旧构建删除唯一角色后找不到配置表单。修复后 `npm test` 通过 37 项，`npm run build -- --outDir "$AM/agt-fix"` 类型检查与构建通过，`npm run api` 生成结果复核一致。管理页、交换与写作台绑定共 13 项浏览器用例通过（30.2 秒），包含[用例 101～104](./18-Web原型与验收对照.md#e101)。核对 1440 × 960 回收站及 390 × 844 确认框。未测全站、实机、真实模型及部署。与前次结果有重叠，未累计。回退和证据见[修订记录](../specs/changes/agent-management-optimization/spec.md)。
+
+## 2026-12-24 智能体 UI 评审修订
+
+依据[UI 规范](./07-UI视觉规范.md)和第 36、37 号原型调整 SD-24。新建与编辑采用角色配置、资料权限两栏，窄屏按顺序排列。空目录可直接选择四种角色或填写空白配置，已保存的角色按目录浏览。筛选、版本对比、权限开关、模板弹窗和只读活动沿用 AI 工具配色与公共控件。
+
+使用 AM 合成角色、Chrome、回环模拟模型、独立 Worker 与隔离 PostgreSQL。Web 单测 13 个文件 37 项通过，类型检查和生产构建通过。管理页专项、交换、写作台绑定用例合计 9 项通过。桌面 1440 × 960 验证首屏提交按钮，版本对比页在 320、390、820、1024、1280、1920 像素宽度验证无页面横向溢出。390 × 844 另验套件弹窗、长名称和归档后找回。键盘空格可切换资料并联动检索，放弃切换模板保留手写输入。未使用真实模型或真实设备。本节与前次联调范围重叠，不累计计数。详见[修订记录](../specs/changes/agent-management-optimization/spec.md)。
+
+## 2026-12-24 智能体管理与写作台联调
+
+[变更记录](../specs/changes/agent-management-optimization/spec.md) · [管理专项](../apps/lullomi-web/e2e/agentManagement.spec.ts) · [写作台](../apps/lullomi-web/e2e/model.spec.ts) · [交换](../apps/lullomi-web/e2e/exchange.spec.ts)
+
+原型 36、37 继续使用 `/models?tab=agents`。已验证版本比较和从旧版编辑、归档与恢复、删除引用确认、模板创建、样本演算、工作流跳转和管理页只读轨迹。390 × 844 Chrome 视口模拟创建成功后丢失回执，同键重试只生成一个角色，停用时追加新版本仍停用，版本对比页无水平溢出。
+
+Node 24.22.3 下 `npm run api` 生成类型与重导出一致。`npm test` 通过 13 个文件、37 项。`npm run build -- --outDir "$AM/final"` 通过类型检查和生产构建。使用 Chrome、同源 ASGI、独立 Worker、隔离 PostgreSQL 与回环模拟模型。初次三个文件 33 项通过、2 项失败。两项拆书用例在本次联调和从未修改的 `52e474e3` 导出的隔离副本均失败。`拆书只发送选章` 在刷新后等待“已完成”按钮超时，`逐章先读` 在选择第 1 版报告后未找到“完整覆盖 1 章”。保留原断言及拆书实现，两项单列为已有问题。 增加窄屏断言并排除这两项后，三个文件 35 项通过（2.3 分钟）。补充搜索、节点样本变量与关联跳转断言后单独复测管理页，4 项通过（7.4 秒），与前述用例重叠。未执行全站浏览器回归、真实设备、外部模型与生产部署验证。
+
 ## 2026-12-24 持续集成基线
 
 [CI 工作流](../.github/workflows/ci.yml)为 Web 设置独立任务。首次干净检出缺少被本机全局 Git 规则忽略的 npm 锁文件，`npm ci` 退出。补入现有锁文件后，在 macOS ARM64、Node 24.22.3 和 npm 11.19.1 的临时副本运行 `npm ci`、`npm run api`、`npm test` 和 `npm run build`。生成的 API 类型与仓库一致，11 个测试文件共 33 项通过，TypeScript 检查与 Vite 生产构建通过。输入为仓库 OpenAPI 快照及现有合成单测。GitHub 托管运行和 Playwright E2E 待验。回退和完整命令见[变更说明](../specs/changes/github-actions-ci/spec.md)。

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { allSources, allTools, tools, sources, toolLabel, type Tool, type Source } from './permissions'
+import AgentManager from './AgentManager.vue'
 import Exchange from './Exchange.vue'
 import Canvas from './Canvas.vue'
 import Styles from './Styles.vue'
@@ -38,20 +38,22 @@ const tab = ref<string>(sections.some(([key]) => key === requested) ? requested 
   secret = ref(''),
   model = ref(''),
   protocol = ref('openai_compatible'),
-  text = ref(''),
-  project = ref(''),
   projects = ref<S['Book'][]>([]),
-  sourceKeys = ref<Source[]>([...allSources]),
-  granted = ref<Tool[]>([]),
-  previous = ref<S['AgentVersionDetail']>(),
-  skillIds = ref<string[]>([]),
-  profile = ref(''),
   note = ref(''),
   { run, error, busy } = useAction()
 const canvas = ref(false),
   source = ref<S['WorkflowDetail']>()
 const canvasView = ref<InstanceType<typeof Canvas>>()
 const exchangeView = ref<InstanceType<typeof Exchange>>()
+function fromAgent(id: string) {
+  const row = flows.value.find((flow) => flow.id === id)
+  if (!row) {
+    error.value = '工作流已变化，请刷新后再试。'
+    return
+  }
+  clear('workflows')
+  if (tab.value === 'workflows') editFlow(row)
+}
 function editFlow(row?: S['WorkflowDetail']) {
   source.value = row
   canvas.value = true
@@ -116,7 +118,9 @@ async function fetchConnectionModels() {
     if (generation === discoveryGeneration) modelBusy.value = false
   }
 }
+const manager = ref<InstanceType<typeof AgentManager>>()
 function clear(k = tab.value) {
+  if (tab.value === 'agents' && manager.value?.allowLeave() === false) return
   if (tab.value === 'skills' && exchangeView.value?.allowLeave() === false) return
   if (tab.value !== k) void router.replace({ query: { tab: k } })
   if (tab.value !== k) query.value=''
@@ -129,41 +133,10 @@ function clear(k = tab.value) {
     endpoint.value =
     secret.value =
     model.value =
-    text.value =
-    profile.value =
     note.value =
     error.value =
       ''
   protocol.value = 'openai_compatible'
-  skillIds.value = []
-  sourceKeys.value = [...allSources]
-  granted.value = []
-  project.value = ''
-  previous.value = undefined
-}
-function editAgent(row: S['AgentVersionDetail']) {
-  clear()
-  previous.value = agents.value
-    .filter((a) => a.definition_id === row.definition_id)
-    .sort((a, b) => b.version - a.version)[0]
-  project.value = row.project_id || ''
-  name.value = row.title
-  text.value = row.definition.prompt
-  profile.value = row.definition.model_profile_id || ''
-  skillIds.value = [...(row.definition.skill_ids || [])]
-  sourceKeys.value = [...(row.definition.context_sources ?? allSources)]
-  granted.value = [...(row.definition.tools || [])]
-  note.value = '基于第 ' + row.version + ' 版编辑，保存后将追加新版本。'
-}
-const availableSkills = computed(() =>
-  skills.value.filter((s) => !s.project_id || s.project_id === project.value),
-)
-const availableTools = computed(() => allTools.filter((t) => sourceKeys.value.includes(tools[t])))
-function pruneTools() {
-  granted.value = granted.value.filter((t) => availableTools.value.includes(t))
-}
-function pruneSkills() {
-  skillIds.value = skillIds.value.filter((id) => availableSkills.value.some((s) => s.id === id))
 }
 onMounted(() =>
   run(async () => {
@@ -186,26 +159,6 @@ function save() {
       clear()
       query.value=''
       picked.value = created.id
-    } else {
-      if (
-        profile.value &&
-        !connections.value.some((c) => c.profiles.some((m) => m.id === profile.value))
-      )
-        throw Error('原模型不可用，请重新选择角色模型。')
-      if (skillIds.value.some((id) => !availableSkills.value.some((s) => s.id === id)))
-        throw Error('原技能版本不可用，请重新选择技能。')
-      await api('/agents' + (previous.value ? '/' + previous.value.id + '/versions' : ''), 'POST', {
-        project_id: project.value || null,
-        title: name.value,
-        definition: {
-          prompt: text.value,
-          model_profile_id: profile.value || undefined,
-          skill_ids: skillIds.value,
-          tools: granted.value.filter((t) => availableTools.value.includes(t)),
-          context_sources: sourceKeys.value,
-        },
-      })
-      clear()
     }
     await load()
     note.value = '已保存'
@@ -242,6 +195,17 @@ function save() {
     </aside>
     <section class="stack">
       <p v-if="!loaded" :role="error ? 'alert' : 'status'">{{ error || '正在加载个人资源…' }}</p>
+      <AgentManager
+        v-else-if="tab === 'agents'"
+        ref="manager"
+        :flows="flows"
+        :projects="projects"
+        :connections="connections"
+        :skills="skills"
+        :reload="load"
+        @flow="fromAgent"
+        @skills="clear('skills')"
+      />
       <Exchange
         v-else-if="tab === 'skills' || tab === 'workflows'"
         ref="exchangeView"
@@ -257,15 +221,15 @@ function save() {
         ><header class="row between">
           <h1>{{ sections.find((s) => s[0] === tab)?.[1] }}</h1>
           <button v-if="tab === 'connections'" class="primary" :disabled="busy||changing" @click="clear()"><Plus />添加连接</button
-          ><button v-if="tab === 'agents'" class="primary" @click="clear()"><Plus />新建智能体</button>
+          >
         </header>
         <Styles v-if="tab === 'styles'" /><template v-else
           ><div class="tabs">
-            <span class="active">{{ tab === 'connections' ? '模型连接' : '个人版本' }}</span>
+            <span class="active">模型连接</span>
           </div>
           <div class="grid side">
             <div class="card stack">
-              <h3>{{ tab === 'connections' ? '连接' : '已创建' }}</h3>
+              <h3>连接</h3>
               <template v-if="tab === 'connections'">
                 <label class="row" v-if="connections.length"><Search/><input aria-label="搜索连接" type="search" placeholder="搜索连接" v-model.trim="query"/></label>
                 <button :disabled="busy||changing"
@@ -282,22 +246,6 @@ function save() {
                   </div>
                 </button>
                 <p v-if="!connections.length">还没有模型连接。</p><p v-else-if="!filtered.length">没有匹配的连接。</p></template
-              >
-              <template v-else
-                ><details v-for="r in agents" :key="r.id">
-                  <summary>{{ r.title }} · v{{ r.version }}</summary>
-                  <p class="prose">{{ r.definition.prompt }}</p>
-                  <p>
-                    资料 ·
-                    {{
-                      (r.definition.context_sources ?? allSources).map((s) => sources[s]).join('、') ||
-                      '不附加'
-                    }}
-                  </p>
-                  <p>工具 · {{ r.definition.tools?.map(toolLabel).join('、') || '关闭' }}</p>
-                  <button @click="editAgent(r)" class="outline">编辑此版本</button>
-                </details>
-                <p v-if="!agents.length">暂无个人版本。</p></template
               >
             </div>
             <ConnectionDetail v-if="tab==='connections' && current" :key="current.id" :row="current" :refresh="load" @busy="changing=$event" @change="note=error=''">
@@ -357,62 +305,8 @@ function save() {
                     <ShieldCheck />保存即授权此连接使用该地址，书稿外发按作品单独确认。
                   </div></template
                 >
-                <template v-else
-                  ><label>角色提示词<textarea v-model="text" rows="8" required /></label
-                  ><template v-if="tab === 'agents'"
-                    ><label
-                      >适用范围<select v-model="project" :disabled="!!previous" @change="pruneSkills">
-                        <option value="">个人 · 所有作品</option>
-                        <option v-for="b in projects" :key="b.id" :value="b.id">{{ b.title }}</option>
-                      </select></label
-                    >
-                    <label
-                      >角色模型<select v-model="profile">
-                        <option value="">沿用任务模型</option>
-                        <option
-                          v-for="p in connections.flatMap((c) => c.profiles)"
-                          :key="p.id"
-                          :value="p.id"
-                        >
-                          {{ p.model_name }}
-                        </option>
-                      </select></label
-                    ><label class="row" v-for="skill in availableSkills" :key="skill.id"
-                      ><input v-model="skillIds" type="checkbox" :value="skill.id" />绑定技能 ·
-                      {{ skill.title }} · v{{ skill.version }}</label
-                    >
-                    <button
-                      v-if="skillIds.some((id) => !availableSkills.some((s) => s.id === id))"
-                      type="button"
-                      @click="pruneSkills"
-                    >
-                      移除失效技能
-                    </button>
-                    <h3>可读资料</h3>
-                    <p>只在本章已授权的资料中取用。正文和写作要求仍会发送。</p>
-                    <div class="row wrap">
-                      <label v-for="s in allSources" :key="s" class="row"
-                        ><input type="checkbox" v-model="sourceKeys" :value="s" @change="pruneTools" />{{
-                          sources[s]
-                        }}</label
-                      >
-                    </div>
-                    <h3>按需检索</h3>
-                    <p>勾选后，仍需在写作台单独授权本次调用。</p>
-                    <div class="row wrap">
-                      <label v-for="t in allTools" :key="t" class="row"
-                        ><input
-                          type="checkbox"
-                          v-model="granted"
-                          :value="t"
-                          :disabled="!availableTools.includes(t)"
-                        />{{ toolLabel(t) }}</label
-                      >
-                    </div></template
-                  ></template
-                >
                 <button class="primary right" :disabled="busy">
-                  {{ tab === 'connections' ? '保存连接' : previous ? '保存新版本' : '创建版本' }}
+                  保存连接
                 </button>
               <p class="error" role="alert" v-if="error">{{ error }}</p>
               <p role="status" v-if="note">{{ note }}</p>

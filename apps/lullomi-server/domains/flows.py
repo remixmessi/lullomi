@@ -6,7 +6,7 @@ from django.db.models import Q
 from pydantic import Field
 
 from common.agent import MODEL_NODES, SOURCES, AgentDefinition, validate_policy
-from common.db import Problem, active, actor, add, fields, lock_project, one, page, require
+from common.db import Problem, active, actor, add, ensure, fields, lock_project, one, page, require
 from common.templates import render_prompt, validate_prompt
 from common.web import Input, api
 
@@ -214,6 +214,36 @@ def check(kind, d):
         validate_prompt(d["prompt"])
 
 
+def binding_id(value):
+    try:
+        return str(UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise Problem(422, "invalid_binding", "请使用有效的版本标识") from None
+
+
+def check_agent_bindings(uid, project, graph):
+    # 保存时只检查本次可见的角色绑定。嵌套上限和出口映射仍在运行前校验。
+    seen = set()
+    pending = [graph]
+    for _ in range(5):
+        children = set()
+        for flow in pending:
+            for node in flow["nodes"]:
+                if node.get("agent_version_id"):
+                    resolve(uid, project, m.AgentVersion, node["agent_version_id"])
+                if node["type"] == "subflow" and node.get("version_id"):
+                    children.add(binding_id(node["version_id"]))
+        children -= seen
+        if not children:
+            break
+        seen.update(children)
+        pending = (
+            active(m.FlowVersion, owner_id=uid, id__in=children)
+            .filter(Q(project_id=None) | Q(project_id=project))
+            .values_list("definition", flat=True)
+        )
+
+
 def save_version(uid, kind, data, base=None):
     check(kind, data.definition)
     if base:
@@ -221,12 +251,26 @@ def save_version(uid, kind, data, base=None):
     with actor(uid):
         if data.project_id:
             lock_project(uid, data.project_id)
+        if kind == "agents":
+            from .agents import save_snapshot
+
+            return save_snapshot(uid, data, base)
+        if kind == "workflows" and not data.definition.get("requires_binding"):
+            from worker.engine import lock_author
+
+            lock_author(uid)
+            for n in data.definition["nodes"]:
+                for field in ("agent_version_id", "version_id"):
+                    if n.get(field):
+                        n[field] = binding_id(n[field])
+            check_agent_bindings(uid, data.project_id, data.definition)
         return add(
             MODELS[kind],
             owner_id=uid,
             definition_id=base.definition_id if base else uuid4(),
             version=base.version + 1 if base else 1,
             schema_version=1,
+            is_enabled=base.is_enabled if base else True,
             **data.model_dump(),
         )
 
@@ -237,6 +281,10 @@ def routes(kind, model):
     @api.get("/" + kind, operation_id="list_" + kind, url_name="list_" + kind)
     def listing(request, cursor: int = 0, limit: int = 50):
         uid = request.user.id
+        if model == m.AgentVersion:
+            from .agents import available_versions
+
+            return page(available_versions(uid), NAMES, cursor, limit)
         books = active(m.Project, owner_id=uid).values("id")
         return page(
             active(model, owner_id=uid).filter(Q(project_id=None) | Q(project_id__in=books)),
@@ -247,6 +295,10 @@ def routes(kind, model):
 
     @api.post("/" + kind, operation_id="new_" + kind, url_name="new_" + kind)
     def create(request, data: schema):
+        if kind == "agents":
+            from .agents import write_agent
+
+            return write_agent(request, data)
         return fields(save_version(request.user.id, kind, data), NAMES)
 
     @api.post(
@@ -255,6 +307,10 @@ def routes(kind, model):
         url_name="version_" + kind,
     )
     def version(request, version_id: UUID, data: schema):
+        if kind == "agents":
+            from .agents import write_agent
+
+            return write_agent(request, data, version_id)
         return fields(
             save_version(
                 request.user.id, kind, data, one(model, pk=version_id, owner_id=request.user.id)
@@ -287,7 +343,12 @@ def debug(request, version_id: UUID, node_id: str):
 
 
 def resolve(uid, project, model, pk):
-    obj = one(model, owner_id=uid, pk=pk)
+    if model == m.AgentVersion:
+        from .agents import available_versions
+
+        obj = ensure(available_versions(uid).filter(pk=pk).first())
+    else:
+        obj = one(model, owner_id=uid, pk=pk)
     require(obj.project_id in (None, project), 404, "not_found")
     return obj.definition
 
@@ -342,8 +403,10 @@ def expand(uid, project, definition, seen=(), prefix="", inherited=()):
             node["inputs"] = {name: mapped(src) for name, src in node["inputs"].items()}
             if node["type"] == "custom":
                 node["type"] = node["operation"]
+            node["model_source"] = "node" if node.get("model_profile_id") else "task"
             if node.get("agent_version_id"):
                 require(node["type"] in MODEL_NODES, 422, "invalid_agent_node")
+                node["agent_version_id"] = binding_id(node["agent_version_id"])
                 agent = resolve(uid, project, m.AgentVersion, node["agent_version_id"])
                 check("agents", agent)
                 node["prompt"] = agent["prompt"]
@@ -354,8 +417,9 @@ def expand(uid, project, definition, seen=(), prefix="", inherited=()):
                 ]
                 node["context_sources"] = agent.get("context_sources", list(SOURCES))
                 node["tools"] = agent.get("tools", [])
-                if agent.get("model_profile_id"):
-                    node.setdefault("model_profile_id", agent["model_profile_id"])
+                if agent.get("model_profile_id") and not node.get("model_profile_id"):
+                    node["model_source"] = "agent"
+                    node["model_profile_id"] = agent["model_profile_id"]
             stage.append(node)
         if stage:
             result.append(stage)
@@ -634,6 +698,7 @@ def prepare_plan(b, head, params: dict) -> None:
             "ambiguous_model",
         )
         node["model_profile_id"] = item["model_profile_id"]
+        node["model_source"] = "override"
     enabled = set()
     for node in nodes.values():
         if node.get("disabled"):
@@ -688,9 +753,25 @@ def check_sources(plan: list, info: dict) -> None:
 
 
 def preview_nodes(uid, params: dict) -> list[dict]:
+    from .agents import available_versions
     from .connections import profile
 
     known = {}
+    nodes = [n for g in params.get("plan", []) for n in g]
+    agents = {
+        str(a.id): a
+        for a in available_versions(uid).filter(
+            id__in=[n["agent_version_id"] for n in nodes if n.get("agent_version_id")],
+        )
+    }
+    skills = {
+        str(k): f"{title} · v{version}"
+        for k, title, version in active(
+            m.SkillVersion,
+            owner_id=uid,
+            id__in=[pk for n in nodes for pk in n.get("skill_ids", [])],
+        ).values_list("id", "title", "version")
+    }
 
     def model(pk):
         if pk not in known:
@@ -708,6 +789,8 @@ def preview_nodes(uid, params: dict) -> list[dict]:
     for group in params.get("plan", []):
         for n in group:
             models = []
+            role = agents.get(n.get("agent_version_id"))
+            ids = []
             if not n.get("disabled") and (
                 n["type"] in MODEL_NODES or n.get("operation") == "propose"
             ):
@@ -721,6 +804,11 @@ def preview_nodes(uid, params: dict) -> list[dict]:
                     "id": n["id"],
                     "type": n["type"],
                     "models": models,
+                    "model_source": ("candidate" if ids else n["model_source"]) if models else None,
+                    "agent_title": role.title if role else None,
+                    "agent_version": role.version if role else None,
+                    "declared_tools": role.definition.get("tools", []) if role else [],
+                    "skill_labels": [skills.get(pk, "技能不可用") for pk in n.get("skill_ids", [])],
                     "disabled": n.get("disabled", False),
                     "fallback": model(params["fallback_profile_id"])
                     if models and params["fallback_profile_id"]

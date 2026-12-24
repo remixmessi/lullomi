@@ -833,6 +833,36 @@ class SkillVersion(Record):
         db_table = "skill_version"
 
 
+class AgentDefinition(Record):
+    """作者维护的当前智能体。version 是业务版本，access_version 只在撤权时递增。"""
+
+    owner_id = models.UUIDField()
+    project_id = models.UUIDField(null=True)
+    title = models.TextField()
+    schema_version = models.IntegerField()
+    definition = models.JSONField()
+    version = models.IntegerField()
+    current_version_id = models.UUIDField()
+    is_archived = models.BooleanField(default=False)
+    access_version = models.BigIntegerField(default=1, editable=False)
+
+    class Meta:
+        db_table = "agent_definition"
+        constraints = [  # noqa: RUF012
+            models.UniqueConstraint(fields=["owner_id", "id"], name="uq_agent_owner_id"),
+            models.CheckConstraint(
+                condition=models.Q(version__gt=0, schema_version__gt=0, access_version__gt=0),
+                name="ck_agent_versions",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_archived=False)
+                | models.Q(is_enabled=False, is_deleted=False),
+                name="ck_agent_archive",
+            ),
+        ]
+        indexes = [models.Index(fields=["owner_id", "-updated_at", "id"], name="ix_agent_catalog")]  # noqa: RUF012
+
+
 class AgentVersion(Record):
     owner_id = models.UUIDField()
     definition_id = models.UUIDField()

@@ -48,20 +48,25 @@ function drag(event:PointerEvent,node:Step){
 }
 function drop(e:DragEvent){const type=e.dataTransfer?.getData('text/plain')||'';if(!available.includes(type))return;const rect=board.value!.getBoundingClientRect();add(type,Math.max(4,(e.clientX-rect.left)*100/zoom.value-84),Math.max(4,(e.clientY-rect.top)*100/zoom.value-34))}
 function path(a:string,b:string){const from=graph.value.nodes.find(n=>n.id===a),to=graph.value.nodes.find(n=>n.id===b);if(!from||!to)return '';const x=from.x!+84,y=from.y!+68,z=to.x!+84,w=to.y!;return 'M'+x+','+y+' C'+x+','+(y+46)+' '+z+','+(w-46)+' '+z+','+w}
+const latest = computed(() => props.source && props.flows
+  .filter((flow) => flow.definition_id === props.source?.definition_id)
+  .reduce((head, flow) => flow.version > head.version ? flow : head, props.source))
 function save(check=false){run(async()=>{
  note.value='';if(!Number.isFinite(total.value))throw Error('请绑定可用的子流程，嵌套最多四层。')
  if(!graph.value.nodes.length||total.value!==(fragment.value?0:1))throw Error(fragment.value?'可复用片段内不能有主笔。':'单章流程必须包含一个正文生成节点，包含子流程在内。')
  for(const n of graph.value.nodes){const parents=inputAncestors(graph.value,n.id).map(p=>p.id)
+ if(n.agent_version_id&&!props.agents.some(a=>a.id===n.agent_version_id))throw Error('请替换已停用或不可用的智能体。')
  if(n.type==='condition'&&(!n.source||!parents.includes(n.source)||n.equals===''||n.equals==null))throw Error('请核对条件分支的上游输入和比较值。')
  if(n.when&&!parents.includes(n.when))throw Error('执行条件已断开，请重新选择。')
  }
  const definition=JSON.parse(JSON.stringify(graph.value))
  const result=await api<S['FlowGroups']>('/workflows/validate','POST',{definition})
  if(check){note.value='结构有效，共 '+result.groups.length+' 个执行阶段';return}
- const created=await api<S['WorkflowDetail']>('/workflows'+(props.source?'/'+props.source.id+'/versions':''),'POST',{definition,title:name.value,project_id:props.source?.project_id||null});initialSignature.value=JSON.stringify([props.source?.id,name.value,graph.value]);emit('saved',created)
+ const created=await api<S['WorkflowDetail']>('/workflows'+(latest.value?'/'+latest.value.id+'/versions':''),'POST',{definition,title:name.value,project_id:props.source?.project_id||null});initialSignature.value=JSON.stringify([props.source?.id,name.value,graph.value]);emit('saved',created)
 })}
 </script>
 <template><main class="page stack"><header class="row wrap"><button @click="emit('close')"><ArrowLeft/>工作流</button><input v-model.trim="name" aria-label="流程名称" placeholder="流程名称" maxlength="160" style="width:min(270px,85vw)"><label class="row"><input v-model="fragment" type="checkbox"/>保存为无主笔的流程片段</label><small v-if="source||props.source">{{props.source?'基于第 '+props.source.version+' 版':''}}</small><button class="right outline" @click="save(true)" :disabled="busy">检查连线</button><button class="primary" @click="save()" :disabled="!name||busy"><Check/>保存版本</button></header>
+<p v-if="latest && props.source && latest.id !== props.source.id">正在查看历史版本，保存会将当前画布追加为第 {{latest.version+1}} 版。已绑定的版本保持不变。</p>
 <p class="error" role="alert" v-if="error">{{error}}</p><p v-if="note" role="status">{{note}}</p>
 <div class="workbench"><aside class="palette"><h3>添加节点</h3><label class="field"><input type="search" aria-label="搜索节点" placeholder="搜索节点" v-model="query"><Search/></label><div class="choices"><p v-if="!matches.length">未找到匹配节点</p><button class="item" v-for="k in matches" :key="k" draggable="true" @dragstart="$event.dataTransfer?.setData('text/plain',k)" @click="add(k)" :aria-label="'添加'+labels[k]"><component :is="icons[k]||Plus"/>{{labels[k]}}</button></div></aside>
 <section class="canvas stack"><div class="viewport"><div class="board" ref="board" @dragover.prevent @drop.prevent="drop" :style="{width:width+'px',height:height+'px',zoom:zoom+'%'}">
@@ -77,7 +82,7 @@ function save(check=false){run(async()=>{
 <label>比较类型<select :value="typeof selected.equals" @change="setType"><option value="boolean">布尔值</option><option value="string">文本</option><option value="number">数字</option></select></label>
 <label>比较值<select v-if="typeof selected.equals==='boolean'" v-model="selected.equals"><option :value="true">真</option><option :value="false">假</option></select><input v-else-if="typeof selected.equals==='number'" type="number" step="any" v-model.number="selected.equals"/><input v-else type="text" v-model="selected.equals"/></label></template>
 <label v-if="selected.when||upstream.some(n=>n.type==='condition')">执行条件<select v-model="selected.when"><option :value="undefined">始终执行</option><option v-for="n in upstream.filter(n=>n.type==='condition')" :key="n.id" :value="n.id">{{n.id}} 为真</option></select></label></template>
-<template v-if="allowedAsModel(selected)"><label>绑定智能体<select v-model="selected.agent_version_id"><option :value="undefined">节点提示词</option><option v-for="a in agents.filter(a=>!a.project_id||a.project_id===props.source?.project_id)" :key="a.id" :value="a.id">{{a.title}} · v{{a.version}}</option></select></label>
+<template v-if="allowedAsModel(selected)"><p class="error" v-if="selected.agent_version_id&&!agents.some(a=>a.id===selected?.agent_version_id)">原智能体不可用，请替换绑定。</p><label>绑定智能体<select v-model="selected.agent_version_id"><option :value="undefined">节点提示词</option><option v-for="a in agents.filter(a=>!a.project_id||a.project_id===props.source?.project_id)" :key="a.id" :value="a.id">{{a.title}} · v{{a.version}}</option></select></label>
 <p class="panel" v-if="selected.agent_version_id">使用该智能体的角色提示词及绑定技能。</p><label v-else>节点提示词<textarea rows="4" v-model="selected.prompt"/></label>
 <label>使用模型<select v-model="selected.model_profile_id"><option :value="undefined">沿用角色或任务模型</option><optgroup v-for="c in connections" :label="c.name" :key="c.id"><option v-for="m in c.profiles" :key="m.id" :value="m.id">{{m.model_name}}</option></optgroup></select></label>
 <label v-if="selected.type==='revise'">最多修订轮数<input type="number" v-model.number="selected.rounds" min="1" max="5"></label>

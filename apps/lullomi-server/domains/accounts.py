@@ -412,7 +412,11 @@ def me(request):
 
 
 def profile(a):
-    prefs = dict(active(m.AuthorPreference, owner_id=a.id).values_list("feature", "value_json"))
+    prefs = dict(
+        active(m.AuthorPreference, owner_id=a.id)
+        .exclude(feature__startswith="archived_agent:")
+        .values_list("feature", "value_json")
+    )
     prefs["auto_trigger"] = automation.normalize(prefs.get("auto_trigger", {"preset": "balanced"}))
     return fields(a, "username display_name email email_verified_at is_staff") | {
         "preferences": prefs

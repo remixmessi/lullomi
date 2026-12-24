@@ -72,8 +72,8 @@
 | --- | --- | --- | --- | --- |
 | [34 创作资源](./UI原型/第二版/index.html#34) | [Resources](../apps/lullomi-web/src/features/library/Resources.vue) | 已测操作 | [20](#e20)、[31](#e31)、[76](#e76) | 手记授权、私人资料导入和整理候选，宽屏侧栏及手机导航 |
 | [35 模型管理](./UI原型/第二版/index.html#35) | [Models](../apps/lullomi-web/src/features/ai/Models.vue) | 已测操作 | [33](#e33) | 自定义连接、改址和定价 |
-| [36 智能体](./UI原型/第二版/index.html#36) | [Models](../apps/lullomi-web/src/features/ai/Models.vue) | 已测操作 | [25](#e25) | 创建、编辑智能体并保留多个版本 |
-| [37 智能体配置](./UI原型/第二版/index.html#37) | [Models](../apps/lullomi-web/src/features/ai/Models.vue) | 已测操作 | [25](#e25) | 角色提示词、工具权限与技能绑定 |
+| [36 智能体](./UI原型/第二版/index.html#36) | [AgentManager](../apps/lullomi-web/src/features/ai/AgentManager.vue) | 已测操作 | [25](#e25)、[95](#e95)、[96](#e96)、[98](#e98)、[99](#e99)、[100](#e100)、[101](#e101)、[102](#e102)、[103](#e103)、[104](#e104) | 按角色浏览、版本对照、复制、归档、回收、恢复与彻底删除 |
+| [37 智能体配置](./UI原型/第二版/index.html#37) | [AgentManager](../apps/lullomi-web/src/features/ai/AgentManager.vue)、[AgentActivity](../apps/lullomi-web/src/features/ai/AgentActivity.vue)、[AgentTemplates](../apps/lullomi-web/src/features/ai/AgentTemplates.vue) | 已测操作 | [25](#e25)、[97](#e97)、[99](#e99)、[100](#e100)、[101](#e101)、[104](#e104) | 角色提示词、工具权限、技能版本、样本演算、套件与引用确认 |
 | [38 技能中心](./UI原型/第二版/index.html#38) | [SkillEditor](../apps/lullomi-web/src/features/ai/SkillEditor.vue) | 已测操作 | [10](#e10)、[28](#e28) | 技能导入与样例试跑 |
 | [39 站内技能库](./UI原型/第二版/index.html#39) | [Exchange](../apps/lullomi-web/src/features/ai/Exchange.vue) | 已测操作 | [12](#e12) | 审核后站内安装，个人修改独立 |
 | [40 文风管理](./UI原型/第二版/index.html#40) | [Styles](../apps/lullomi-web/src/features/ai/Styles.vue) | 已测操作 | [24](#e24) | 文风候选批准、适用作品和撤销 |
@@ -345,3 +345,13 @@
 | <a id="e92"></a>92 | [receipts](../apps/lullomi-web/e2e/receipts.spec.ts) | 建章丢回执后遇 408 仍复用原请求 |
 | <a id="e93"></a>93 | [receipts](../apps/lullomi-web/e2e/receipts.spec.ts) | 建章丢回执后遇 429 仍复用原请求 |
 | <a id="e94"></a>94 | [receipts](../apps/lullomi-web/e2e/receipts.spec.ts) | 首次建章明确被拒绝后可修正标题再提交 |
+| <a id="e95"></a>95 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 按定义去重，比较并从旧版继续编辑 |
+| <a id="e96"></a>96 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 复制、归档、恢复、启用与回收 |
+| <a id="e97"></a>97 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 模板与单节点演算、搜索、跳转画布、四人套件与删除前确认引用 |
+| <a id="e98"></a>98 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 窄屏丢失回执后重试，停用时可追加修复版 |
+| <a id="e99"></a>99 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 空目录选用模板、切换保护、空格切换资料和检索联动、多宽度版本对比 |
+| <a id="e100"></a>100 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 窄屏套件弹窗、长名称和归档后找回角色 |
+| <a id="e101"></a>101 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 删除最后一个角色后页内与整页刷新，保护未保存输入，窄屏取消与确认彻底删除 |
+| <a id="e102"></a>102 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 另一标签页恢复时拒绝旧确认，刷新清除旧选择 |
+| <a id="e103"></a>103 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 多项回收时只清理所选角色，回执丢失后同键重试 |
+| <a id="e104"></a>104 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 删除提交成功后目录断网，仍可新建并进入回收站 |

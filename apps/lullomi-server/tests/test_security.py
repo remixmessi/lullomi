@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 from common.db import actor, change
 from domains import models as m
 from tests.conftest import Author
@@ -20,7 +18,9 @@ def test_resources(model):
 
 def test_share(author):
     a = author
-    private = str(uuid4())
+    private = a.call("POST", "/agents", {"title": "校对", "definition": {"prompt": "仅供自用"}})[
+        "id"
+    ]
     u = "/workflows"
     flow = a.call(
         "POST",
@@ -40,7 +40,7 @@ def test_share(author):
         },
     )
     data = a.call("POST", u + "/" + flow["id"] + "/export", {})
-    assert private not in str(data) and "不可导出" not in str(data)
+    assert private not in str(data) and "不可导出" not in str(data) and "仅供自用" not in str(data)
     other = Author("new_author")
     other.call("POST", u + "/import", data)
     skill = a.call(

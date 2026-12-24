@@ -187,6 +187,10 @@ def pack(uid, project_id=None, include=False, include_books=True, include_librar
         tables = {}
         for model, cols in schema.items():
             qs = active(model, **where).order_by("created_at", "id")
+            if model == m.AgentVersion:
+                from .agents import available_versions
+
+                qs = available_versions(uid).order_by("created_at", "id")
             if model == m.ImportJob:
                 qs = qs.filter(status="completed")
             if schema is LIBRARY:
@@ -223,6 +227,14 @@ def pack(uid, project_id=None, include=False, include_books=True, include_librar
                     row["checksum"] = digest(row["quote"])
                 attach(row.get("file_id"))
             tables[model._meta.db_table] = rows
+        if schema is LIBRARY:
+            # 停用、归档和回收的角色不随包恢复，节点改为待绑定。
+            available = {str(r["id"]) for r in tables["agent_version"]}
+            for flow in tables["flow_version"]:
+                for node in flow["definition"]["nodes"]:
+                    if node.get("agent_version_id") and node["agent_version_id"] not in available:
+                        node.pop("agent_version_id")
+                        node.setdefault("bindings", []).append("agent_version_id")
         if schema is BOOK:
             close_book_references(tables)
         return tables
@@ -473,7 +485,13 @@ def install(uid, pkg):
         ids = {r["id"]: uuid4() for rows in group.records.values() for r in rows}
         keys = {}
         for model, cols in schema.items():
-            for row in group.records[model._meta.db_table]:
+            records = group.records[model._meta.db_table]
+            if model == m.AgentVersion:
+                from .agents import restore_definition
+
+                heads = {}
+                records = sorted(records, key=lambda r: int(r["version"]), reverse=True)
+            for row in records:
                 if (
                     model == m.AuthorPreference
                     and active(model, **where, feature=row["feature"]).exists()
@@ -487,7 +505,7 @@ def install(uid, pkg):
                         if name == "project_id":
                             value = projects[value]
                         elif name == "definition":
-                            if model == m.AgentVersion:
+                            if model == m.AgentVersion and "skill_ids" in value:
                                 value["skill_ids"] = [
                                     str(ids[x]) for x in value.get("skill_ids", [])
                                 ]
@@ -565,6 +583,11 @@ def install(uid, pkg):
                             for p in rev.content_json
                         )
                     )
+                if model == m.AgentVersion:
+                    key = values["definition_id"]
+                    if key not in heads:
+                        heads[key] = restore_definition(uid, values)
+                    require(heads[key].project_id == values["project_id"], 422, "invalid_package")
                 add(model, **where, **values)
 
     try:

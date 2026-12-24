@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections, connections
 
-from domains.maintenance import backup, expire_files, purge, retry_backups
+from domains.maintenance import backup, expire_files, purge, purge_agents, retry_backups
 from worker.engine import claim, run_claimed, tick
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ def process(node):
 
 
 def maintain():
-    jobs = [("purge", purge), ("expire_files", expire_files)]
+    jobs = [("purge", purge), ("purge_agents", purge_agents), ("expire_files", expire_files)]
     if settings.BACKUPS:
         jobs.append(("retry_backups", retry_backups))
         jobs.append(("backup", lambda: backup(daily=True)))

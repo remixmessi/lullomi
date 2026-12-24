@@ -50,6 +50,8 @@ for module in [
     "presets",
     "planning",
     "api",
+    "agents",
+    "agent_templates",
 ]:
     import_module(f"domains.{module}")
 

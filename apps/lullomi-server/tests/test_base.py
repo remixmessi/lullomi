@@ -76,7 +76,7 @@ def test_ten_columns():
     from django.apps import apps
 
     tables = {model._meta.db_table for model in apps.get_app_config("domains").get_models()}
-    assert len(rows) == 100 and {name for name, _ in rows} == tables
+    assert len(rows) == 101 and {name for name, _ in rows} == tables
     assert all(required <= set(cols) for _, cols in rows)
 
 
