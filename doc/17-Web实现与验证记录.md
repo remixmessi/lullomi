@@ -97,3 +97,43 @@
 前端 `npm run build` 通过，包含 TypeScript 检查和 Vite 生产构建。`npm test` 通过，11 个文件、33 项。后端目标 pytest 因本机 PostgreSQL `localhost:5432` 拒绝连接，在测试 fixture 初始化阶段失败，新增断言未执行。
 
 未运行 Playwright、Chrome 多标签交互或完整后端联调。任务来源的素材及节点精确定位、恢复回执 404 后重新选择、切换历史报告后的 URL 上下文优先级及其他复审异常流程仍需要浏览器复测。因此本次记录只确认静态构建与单测结果，不代表第二轮复审全部通过。数据库结构未变化，无需 SQL 执行文件。
+
+### 2026-12-24 顶栏搜索与作品检索页
+
+[变更范围](../specs/changes/web-header-search/spec.md) · [搜索断言](../apps/lullomi-web/e2e/search.spec.ts) · [旧稿流程](../apps/lullomi-web/e2e/manuscript.spec.ts) · [原文引用](../apps/lullomi-web/e2e/model.spec.ts)。原型 33，Web 第 1～4 批，SD-09、SD-14、SD-22，涉及 U03、U10、A04，未复测完整 A05。W1～W5 能力不变。
+
+2026-12-24 在 macOS ARM64、Node 24.22.3、本机 Chrome 使用合成作品「雾港」「渡口」验证。同时修正搜索引用返回写作台后，src/features/ai/Assistant.vue 复制响应式数据导致确认弹窗无法打开的问题。以发送前的 JSON 快照保留本次确认输入，权限、请求协议和预览代次检查不变。
+
+在 apps/lullomi-web 执行 npm test，11 个文件、33 项通过。npm run build（含 vue-tsc）通过。
+
+改动前，新增顶栏用例因找不到输入框失败。调试中首屏输入框偶发收起，已排除首次路由就绪引发的关闭，并调整导航与输入框的间距。显式设置 WEB_URL 指向本机 Vite，执行 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e -- e2e/search.spec.ts --grep 顶栏展开 --repeat-each=5，连续 5 次通过。检查了空白、模拟组词、取消回焦、回车与按钮各提交一次、刷新及历史状态。另以合成响应在 320～1440 px 共 10 档视口核对输入框遮挡和溢出，检查切书、分类、翻页、重置筛选、空书架、无结果及模拟 503 后重试，均通过。
+
+临时 PostgreSQL 16.14 空库只运行现有 manage.py migrate --noinput，同源 Django 服务提供生产构建，另启独立 Worker。设置 WEB_URL 指向该隔离站点，执行 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e -- e2e/search.spec.ts e2e/manuscript.spec.ts e2e/model.spec.ts --grep '顶栏展开|旧稿搜索|搜索仅展示|定位前换版|旧稿纠正分章|搜索原文仅把指定'。6 项通过。顶栏独立用例模拟 API，模型用例使用回环模拟服务。写作台 .heading svg 样式曾使 390 px 窗口横向溢出 10 px，隔离搜索页标题样式后，窄屏筛选展开与收起、定位、换版保护、授权素材和人物设定跳转通过。与基线对照后重新验证，单段定稿引用可预览，移除后不再出现，确认前未启动生成。
+
+未运行全站回归、真实中文输入法及触屏设备测试，后续按 P01 核对实机选词回车和触摸焦点。未调用真实模型，未改数据库结构或接口，无需新增 migration 或 SQL 执行文件。回退时一起恢复本次顶栏、搜索组件、内存传递、引用预览快照与测试改动并重建 Web。
+
+### 2026-12-24 未选作品时直接搜索
+
+[变更说明](../specs/changes/web-header-search/spec.md) · [多书检索](../apps/lullomi-web/src/features/library/searchBooks.ts) · [分页与取消测试](../apps/lullomi-web/tests/searchBooks.test.ts) · [浏览器验收用例](../apps/lullomi-web/e2e/search.spec.ts)
+
+用户要求未选书也能从顶栏提交。默认检索当前账号可见的全部作品，取消默认选择第一本书。书架、通知、未主动选书的任务页和直接访问 /search 使用全部作品，明确的作品页、带作品参数的任务页及写作台保留单书入口。顶栏提示当前范围，在结果页点来源书名或选择作品可保留已提交的词并重新检索。全部作品下隐藏单书操作、卷章条件与本章引用，定位、查看定稿、打开草稿按命中来源执行。
+
+涉及 SD-01、SD-09、SD-14、SD-22，原型 33，Web 第 1～4 批，U03、U10、A04 及 A05 搜索隔离子场景。Web 工程内 src/features/library/HeaderSearch.vue、SearchBox.vue、Library.vue、SearchOriginal.vue 处理入口与范围，src/features/library/searchBooks.ts 通过已有 /projects 列表和各作品主分支的 POST /search/results 合并正文、人物、设定及作品获授权的素材。并发上限 3，按作品列表顺序分页，每页 10 条。仅保存本次检索的区间和当页摘录，翻页按需再查，切换范围或改词时中止旧请求。部分失败明确提示并支持重试。W1～W5、后端契约与数据库结构不变，不涉及业务数据库执行，无需新增 SQL 或 migration。
+
+2026-12-24 在 apps/lullomi-web 执行。合成数据为两本「雾港」「渡口」和两个独立测试账号各自的同名「雾港」，使用「白帆」「灯塔」「海鸥」核对来源。改动前书架直搜用例实际选中首书。首次跨书翻页后切分类误用旧区间，已限定只有翻页才复用区间。测试中的 Promise.withResolvers 不兼容 ES2022，改为同步中止已模拟的请求，保留现有编译目标。
+
+- npm test 通过 12 个文件共 36 项，含 tests/searchBooks.test.ts 的中止请求、全部失败、按需翻页与结果数变化。npm run build 含 vue-tsc 及 Vite 构建通过。
+- WEB_URL 指向本机 Vite，PLAYWRIGHT_CHANNEL=chrome npm run test:e2e -- e2e/search.spec.ts --grep '顶栏展开|多书检索' --repeat-each=3。在增加双账号联调用例前运行两条模拟用例共 6 次，全部通过。模拟 503、部分失败重试、第二页跨书、换分类、改词、迟到响应、空书架与切换范围。另用合成响应核对 320～1440 px 十档视口，未见横向溢出或顶栏遮挡。
+- WEB_URL 指向本机隔离的 Django 同源生产构建，临时 PostgreSQL 16.14 空库仅运行已有 manage.py migrate --noinput，另启独立 Worker。PLAYWRIGHT_CHANNEL=chrome npm run test:e2e -- e2e/search.spec.ts e2e/manuscript.spec.ts e2e/model.spec.ts e2e/viewport.spec.ts --grep '书架和无侧栏|创作资源随窗口|书架直接搜索|多书检索|顶栏展开|旧稿搜索|搜索仅展示|定位前换版|旧稿纠正分章|搜索原文仅把指定' 通过 11 项。其中两条模拟 API，模型引用使用回环模拟服务。实际联调覆盖第二本独有命中、同名章节、跨书定稿及草稿定位、双账号同名作品隔离、单书入口、授权素材、换版保护、引用和布局。未调用真实模型。断言见 e2e/search.spec.ts 及上述文件，合成截图在本机可视化目录的 lullomi-search-all.png 和 lullomi-search-all-mobile.png。
+
+已核对 git diff --check、git diff --cached --check、git status --short --branch --untracked-files=all 和新增文件空白。未测真实输入法、真实触屏、全站回归、完整 A05 及大量作品负载。逐书请求随作品数量增加，同一素材获多书授权时按各书分别计数。后续可用大书架复测耗时并按 P01 验证实机交互。回退时恢复本次顶栏、任务页范围、搜索页、内存交接、引用预览及测试变更，移除本次新增的搜索组件和聚合模块，重新构建 Web。
+
+### 2026-12-24 顶栏输入框视觉修订
+
+[变更说明](../specs/changes/web-header-search/spec.md) · [顶栏布局](../apps/lullomi-web/src/features/library/HeaderSearch.vue) · [紧凑表单](../apps/lullomi-web/src/features/library/SearchBox.vue) · [浏览器断言](../apps/lullomi-web/e2e/search.spec.ts)。SD-01、SD-09，原型 33，Web 第 1～4 批，涉及 U03、U10 的搜索入口。W1～W5、搜索范围及权限不变，不涉及数据库执行，无需 SQL 或 migration。
+
+按用户反馈，桌面顶栏输入区从搜索入口向左展开，沿用浅砂底色与两侧操作的字号和图标，聚焦时显示细底线。中屏原下拉框改为同行显示，手机保留首行输入。首版在 1081 px 时出现任务换行，已调整右侧文字与输入区宽度，并在 821～920 px 为输入区预留空间。
+
+在 apps/lullomi-web 使用 Node 24.22.3 运行 npm test，12 个文件共 36 项通过。npm run build 含 vue-tsc 和 Vite 构建通过。对两组件和测试执行 Prettier --check --no-semi --single-quote --print-width 100 通过。WEB_URL 指向本机 Vite，执行 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e -- e2e/search.spec.ts --grep '顶栏展开|多书检索部分失败' --repeat-each=3，6 次通过。模拟接口核对自动聚焦、空白拒绝、模拟组词、回车、按钮、取消和跨书查询。1890、1081、1024、821 px 下核对搜索图标和任务位置，开合前后一致。
+
+本机 Chrome 使用合成账号和「海上的灯塔」，另查 320～1890 px 的 23 档视口，200 字长词未引起横向溢出或遮挡。1440 px 下结果页主输入框空值截图 cmp 一致。本机证据为 lullomi-inline-1890-empty.png、lullomi-inline-1440-filled.png 和 lullomi-inline-390-filled.png。已核对 git diff --check、git diff --cached --check、工作区与新增文件。仅改顶栏视觉，未重复后端联调或全站回归，未测实机、其他浏览器和真实输入法。字体差异可能影响临界宽度，后续按 P01 复核。回退可恢复上述两组件及测试到视觉修订前，重建 Web。

@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue'
 import type { S } from '../../shared/http'
 import type { Row } from './document'
 
@@ -5,6 +6,7 @@ type Target = { owner: string; book: string; chapter: string }
 type Anchor = S['ReferencePassage'] & { start: number; end: number }
 type Jump = { target: Target; action: 'locate' | 'cite'; anchor: Anchor; id: string }
 // 只在同一次应用导航内使用，正文、查询词和引用内容不进入历史记录。
+export const pendingQuery = shallowRef<{ owner: string; keyword: string }>()
 let pending: Jump | undefined
 export function passSearch(target: Target, action: Jump['action'], anchor: Anchor) {
   const id = crypto.randomUUID()
