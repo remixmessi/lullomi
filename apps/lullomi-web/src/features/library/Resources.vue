@@ -5,9 +5,11 @@ import { Plus, Upload, FileText, BookOpen, Sparkles, PenLine } from '@lucide/vue
 import { api, list, upload, useAction, type Book, type S } from '../../shared/http'
 import Modal from '../../shared/Modal.vue'
 import ResourceAnalysis from './ResourceAnalysis.vue'
-const props = defineProps<{ books: Book[] }>()
+import { resolveResourceBook } from './resourceContext'
+const props = defineProps<{ books: Book[]; booksReady: boolean }>()
+const route = useRoute()
 const rows = ref<S['AssetInfo'][]>([]),
-  chosen = ref(String(useRoute().query.asset || '')),
+  chosen = ref(String(route.query.asset || '')),
   q = ref(''),
   name = ref(''),
   body = ref(''),
@@ -17,7 +19,7 @@ const rows = ref<S['AssetInfo'][]>([]),
   analysis = ref(false),
   input = ref<HTMLInputElement>(),
   info = ref(''),
-  bookId = ref(String(useRoute().query.book || ''))
+  bookId = ref('')
 const book = computed(() => props.books.find((b) => b.id === bookId.value)),
   grants = ref<string[]>([]),
   loading = ref(false)
@@ -27,15 +29,21 @@ const filtered = computed(() =>
     [r.title, r.body || '', ...r.tags].some((s) => s.toLowerCase().includes(q.value.toLowerCase())),
   ),
 )
+function syncBookSelection() {
+  const next = resolveResourceBook(
+    route.query.book,
+    props.books.map((book) => book.id),
+    bookId.value,
+    props.booksReady,
+  )
+  bookId.value = next.id
+  error.value = next.error
+  if (!next.id) grants.value = []
+}
+watch(() => route.query.book, syncBookSelection)
 const asset = computed(() => filtered.value.find((a) => a.id === chosen.value) || filtered.value[0])
 const authorized = computed(() => !!asset.value && grants.value.includes(asset.value.id))
-watch(
-  () => props.books,
-  (books) => {
-    if (books.length && !book.value) bookId.value = books[0]?.id || ''
-  },
-  { immediate: true },
-)
+watch(() => [props.booksReady, props.books.map((book) => book.id).join(',')], syncBookSelection, { immediate: true })
 let seq = 0
 watch(
   bookId,

@@ -2,7 +2,7 @@
 
 [设计目录](./README.md) · REST 与 SSE 契约及实现说明 · [数据库详细设计](./03-数据库详细设计.md) · [后端交付要求](./14-后端交付与验收清单.md)
 
-当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。218 条路径、269 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
+当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。221 条路径、272 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
 
 ## Web 联调契约
 
@@ -41,7 +41,7 @@
 
 | 操作 | 调用与版本要求 |
 | --- | --- |
-| 身份和连接 | 先 GET /auth/csrf。登录后更新 X-CSRFToken。新建连接前先 POST /connections/models，提交地址、protocol 和 secret 预览目录，不创建数据库记录。选择目录模型或手动填写模型名后，POST /connections 一次保存地址、协议、密钥和模型配置，model_name 必填并返回 model_profile_id。已有连接可用 GET /connections/{id}/models 拉取目录，再用 POST /connections/{id}/profiles 添加其他模型。可选 protocol，缺省为 openai_compatible。支持 openai_compatible、opencode_go、openai_responses、anthropic_messages、google_generative_ai、google_interactions、google_vertex、pi_messages。作者填写 API 基础地址，服务端依协议请求 /chat/completions、/responses、/v1/messages（Anthropic 基础地址已含 /v1 时请求 /messages）、/models/{model}:streamGenerateContent、/interactions 或 /publishers/google/models/{model}:streamGenerateContent。Google Vertex 仅指 API-key express mode，基础地址使用 aiplatform.googleapis.com/v1；Google Interactions 的 Gemini API 示例基础地址为 v1beta，也可使用配置好的 Vertex Interactions 基础地址。OpenCode Go 另带 x-opencode-client、User-Agent 和 x-opencode-session，Google Interactions 带 Api-Revision 并通过 alt=sse 返回事件流，Pi Messages 使用 /messages。改址或改协议须 PATCH /connections/{id} 带 lock_version 与 endpoint，再 POST /connections/{id}/authorize 提交当前 endpoint、protocol 和 endpoint_version。测试请求带 Idempotency-Key，计入本人用量 |
+| 身份和连接 | 先 GET /auth/csrf。登录后更新 X-CSRFToken。新建连接前先 POST /connections/models，提交地址、protocol 和 secret 预览目录，不创建数据库记录。选择目录模型或手动填写模型名后，POST /connections 一次保存地址、协议、密钥和模型配置，model_name 必填并返回 model_profile_id。已有连接可用 GET /connections/{id}/models 拉取目录，再用 POST /connections/{id}/profiles 添加其他模型。可选 protocol，缺省为 openai_compatible。支持 openai_compatible、opencode_go、openai_responses、anthropic_messages、google_generative_ai、google_interactions、google_vertex、pi_messages。作者填写 API 基础地址，服务端依协议请求 /chat/completions、/responses、/v1/messages（Anthropic 基础地址已含 /v1 时请求 /messages）、/models/{model}:streamGenerateContent、/interactions 或 /publishers/google/models/{model}:streamGenerateContent。Google Vertex 仅指 API-key express mode，基础地址使用 aiplatform.googleapis.com/v1；Google Interactions 的 Gemini API 示例基础地址为 v1beta，也可使用配置好的 Vertex Interactions 基础地址。OpenCode Go 另带 x-opencode-client、User-Agent 和 x-opencode-session，Google Interactions 带 Api-Revision 并通过 alt=sse 返回事件流，Pi Messages 使用 /messages。改址或改协议须 PATCH /connections/{id} 带 lock_version 与 endpoint，再 POST /connections/{id}/authorize 提交当前 endpoint、protocol 和 endpoint_version。改址和重新授权的响应均包含 protocol。测试请求带 Idempotency-Key，计入本人用量 |
 | 单价和凭据 | 添加模型配置时可选填每百万 Token 的 input_price、output_price。单价非负，最多 24 位数字，含至多 10 位小数。填价须提供三位大写 currency。更换地址、协议或密钥会清除旧凭据、授权和测试时间，未传新密钥即留空，须重新授权当前版本。Anthropic 使用 x-api-key 与 anthropic-version，Google Generative AI、Interactions 和 Vertex express mode 使用 x-goog-api-key，其余四种协议使用 Bearer Authorization。Vertex ADC、账号 OAuth、Azure deployment/api-version 和 Bedrock AWS 签名不属于本版连接契约 |
 | 作品外发 | 作品默认关闭。PATCH P 提交 external_allowed。关闭个人总开关会覆盖作品开关。重新开启不会复活已作废的授权快照。词段、分析、问答和拆书仍按各自的选择范围检查 |
 | 保存和目录 | GET C/draft 返回 ETag。PUT C/draft、POST C/finalizations 和候选采纳附 If-Match。增删选区锁使用 C/protected-ranges 系列与草稿 ETag。卷章修改、删除、恢复与启用的 If-Match 使用带双引号的 order_version，发布队列使用自己的 etag。目录恢复后需单独启用 |
@@ -63,7 +63,7 @@
 | `POST C/assistance` | 带幂等键及 `base_revision_id`、布尔 `composing` 和 `event`。idle、paragraph 必传码点 `cursor`，chapter、before_final 不传。200 返回 `features` 及 `task_id`，跳过时 ID 为空并给出 `reason`。相同版本、触发条件和权限合并派发。组词期、无模型或禁外发时零调用，基准过期 409。 |
 | `POST C/proofreading` | 传 `base_revision_id`，200 返回 `revision_id`、`items` 和 `truncated`。最多 500 个码点范围，检查重复标点、配对符号、行尾空格。无模型、无写入。 |
 | `POST /workflows/presets` | 传 `mode`、`collaboration`，可选标题、作品、规划开关、审核人、检查项和暂停点，200 返回个人流程版本。使用 `workflow_version_id` 另行预览和授权。无效组合 422。关闭审核时预览返回 `disabled`，必经确认依赖缺失时拒绝执行。 |
-| `POST B/outline-proposals` | 提交 title、mode 和 Idempotency-Key。自由提案用 free。引导用 wizard，可传 guide 并留空 body。guide.step 为 0～4，fields 含 1～20 项非空键值，locked 只能引用这些键。引导锁定在编辑器内生效，另存待审提案，返回 proposal.guide，不改写已采纳的大纲 |
+| `POST B/outline-proposals` | 提交 title、mode 和 Idempotency-Key。自由提案用 free。引导用 wizard，可传 guide 并留空 body。guide.step 为 0～4，fields 可含 0～20 项，每项的键和值都不能为空，locked 只能引用 fields 中的键。空 fields 表示作者已清空全部引导字段。引导锁定在编辑器内生效，另存待审提案，返回 proposal.guide，不改写已采纳的大纲 |
 | 对话策划 | mode=dialogue 传 body 和 model_profile_id，使用三方案时加 discussion，包含 endpoint_version、profile_version 以及可选的 source 对象（id、lock_version）。返回 task_id。连接变化或来源过期返回 409，跨书拒绝。Worker 复核来源，只发送本轮问题及指定的单份参考正文。一次生成三个标题和正文各不重复的方案，输出格式错误时不写半组提案。省略 discussion 沿用单提案模式 |
 | `POST B/outline-proposals/compose` | 传 `title` 和 1～30 个有序 `parts`。每项带 `item_id`、`lock_version`、唯一 `label`，可选 `start`、`end`、`locked`。可组合自由、向导、对话提案，来源锁向下保留。返回 200 与待审方案，不请求模型。旧来源变更返回 409 |
 | `POST B/outline-proposals/{item_id}/regenerate` | 传当前组合的 `lock_version`、`labels`、`instruction`、`model_profile_id`。仅发送指定片段和锁定约束。返回 202 与 `task_id`。重做结果保留未选片段，另存待审方案。未知标签 422，锁定或过期 409。普通对话、滚动细纲和二次组合在采纳时复核授权。历史 AI 提案缺少来源任务时只供回看 |
@@ -79,13 +79,19 @@
 | `POST /workflows/{version_id}/submit` | 站内审核通过后出现在 `GET /public/workflows`。`POST /public/workflows/{public_id}/install` 创建个人副本，接收方在 `POST /workflows/{version_id}/bind` 单独绑定。Agent 提示词只允许纯文本与 `{{ instruction }}`、`{{ draft }}` 或已映射的变量名，变量值不会再次作为模板执行 |
 | `POST /me/restores/preview` | 另列 `duplicate_notes`、`duplicate_studies`、`pending_styles` 和 `requires_binding`。不带作品时文风恢复到 `GET /style-proposals`，需重新选书批准。审核记录作为私人笔记保存，按 `GET /resources?kind=review_history` 读取。未采纳的跨站滚动章纲与资料提案仅供回看 |
 
-**协议适配**　模型连接通过 `protocol` 选择传输格式。八种协议均归一化为内部文本、工具调用与 Token 用量结构，Agent 工具仍按原白名单、调用预算与历史校验执行。Google Generative AI 和 Vertex express mode 采用 API key 认证及 SSE GenerateContent。Google Interactions 使用 `input`、`tools`、`generation_config` 和 `interaction.created`、`step.start`、`step.delta`、`step.stop`、`interaction.completed` 事件。OpenCode Go 采用 OpenAI Chat Completions 请求体，并以当前任务 ID保持会话关联。Pi Messages 使用 `context.messages`、`options` 和 `start`、`text_delta`、`toolcall_*`、`done` 事件。Vertex ADC、Codex/ChatGPT 专用 OAuth、Azure deployment/api-version 和 Bedrock AWS 签名不在当前连接契约范围。流中断或服务端在请求后返回不明确结果时记录为 uncertain，不自动重发或改用备用协议。
+**协议适配**　模型连接通过 `protocol` 选择传输格式。八种协议均归一化为内部文本、工具调用与 Token 用量结构，Agent 工具仍按原白名单、调用预算与历史校验执行。同一响应外层和协议容器内层都存在用量对象时按字段合并，内层有效字段优先，内层缺失、无效或空值保留外层有效值。Google Generative AI 和 Vertex express mode 采用 API key 认证及 SSE GenerateContent。Google Interactions 使用 `input`、`tools`、`generation_config` 和 `interaction.created`、`step.start`、`step.delta`、`step.stop`、`interaction.completed` 事件。OpenCode Go 采用 OpenAI Chat Completions 请求体，并以当前任务 ID保持会话关联。Pi Messages 使用 `context.messages`、`options` 和 `start`、`text_delta`、`toolcall_*`、`done` 事件。Vertex ADC、Codex/ChatGPT 专用 OAuth、Azure deployment/api-version 和 Bedrock AWS 签名不在当前连接契约范围。流中断或服务端在请求后返回不明确结果时记录为 uncertain，不自动重发或改用备用协议。
+
+**连接测试回执**　`POST /connections/{id}/test` 收到 Chat Completions 或 OpenCode Go 的非流式响应时，首个选项的 `message` 为 `null` 或其他非对象值会返回 `502 invalid_response`。若流中断或解析异常导致结果不明，回执保留 `uncertain`，接口返回 `502 model_error`。两种情况均记录已收到的用量。目标与权限未变时，同键重放返回原状态码和错误码，不再外发。
 
 **光标续写和反馈**　手动写章时，`cursor` 与 `selection` 互斥，当前草稿只发送光标前内容，候选绑定插入位置。传 `feedback_suggestion_id` 和新指令可基于同章、同版、同范围、同排除条件、同一模型的待审候选再写。上下游都不接受流程、备用或分候选模型，最多八轮反馈。来源失效返回 409，范围限制见 [AI 设计](./05-AI核心与工作流.md)。
 
 **选区和多稿采纳**　`selection`、`target` 与候选片段偏移均以 Unicode 码点从 0 计，左闭右开。LF 占一个码点。草稿坐标取 `plain_text`，候选坐标取 `candidate_ref`。写章预览返回过滤后的 `draft`。使用 `selection=[start,end]` 时只传选中草稿，附加资料按授权另计。选区不可为空、越界、落入锁定或排除范围，不可另引本章或同时运行记忆提取节点。提交时回传最新 `context_hash`。
 
 `GET T` 的候选包含 `selection` 和 `adoption`。合并的 1～100 个片段各带 `suggestion_id`，可选 `start`、`end`。仅接受同章同基准待审候选。`separator` 可为空串、空格、一个或两个 LF。无选区时省略 `target` 表示追加，等长坐标表示插入。选区任务要求目标与选区一致，否则返回 `409 selection_changed`。误用旧单稿采纳返回 `409 selection_merge_required`。一次合并仅创建一个新草稿版本。`finalize` 默认为 `false`，只有作者明确传布尔值 `true` 才同时定稿。启用定稿后提取时独立排队，始终不触发下一章。
+
+**定稿后补提取**　`POST C/finalizations` 和 `POST C/suggestions/merge`（`finalize=true`）成功时返回定稿 ID。关闭提取或缺少模型时 `extraction_task_id` 为空。授权或模型检查未通过时可另带 `extraction_error` 说明原因。作者已有 20 项排队且提取已获授权时，定稿仍返回 200，回执包含 `extraction_error=author_queue_limit` 和失败提取任务的 `extraction_task_id`。该任务没有派发项，作者收到失败通知。
+
+同键重放保留当时的回执。以 `GET T` 查询当前状态，按 `allowed_actions` 向 `POST T/actions` 提交 `{"action":"retry_node","expected_generation":1}`，代次取当前值。仍满额时返回 429，名额释放后可沿用重试键。重新入队复核有效定稿、开关、模型和外发权限。定稿已撤销或被替换时返回 409，禁止外发时返回 403。
 
 导出 TXT 或 Markdown 时先验证重新解析后的章名和正文。仅在普通标题或正文章号会造成歧义时添加 `【章节】` 标记，遇到同名标记则选未占用的编号。章节标题须为单行。使用结构化作品包保留版本、定稿和设定。
 
@@ -95,6 +101,7 @@
 - 会话认证，修改请求附 CSRF 证明。服务端确定创建人、修改人和删除人，事务内传递操作身份。接口只读返回必要审计信息，不接受客户端覆盖身份或时间。启用、停用、删除和恢复须分别校验权限、父级和并发版本。服务端从会话获取作者，逐层校验路径、文件、任务和引用归属。列表返回 items 与可空 next_cursor。时间使用带时区的 ISO 格式，金额用十进制字符串并附币种与依据。
 - GET 草稿返回 ETag，保存、定稿和采纳携带 If-Match。会产生模型调用、导入、快照、审批或恢复的请求带 Idempotency-Key。同一作者、路径、动作和键对应相同内容时返回已有结果。键被不同请求体重用返回 409。重放成功操作先查原结果，再判断是否需要执行新写入。
 - 常规查询和更新返回 200，创建对象返回 201，后台任务返回 202 与 task_id，取消或撤销按当前状态幂等处理。错误返回 code、message、request_id、retryable，可选 details。不得在错误体、代理日志中包含密钥、书稿或模型原始响应。
+- API 返回 `X-Request-ID`，业务错误体的 `request_id` 与其一致。`X-Frame-Options: DENY` 禁止嵌入。任务的 `queue_reason` 中 `worker_limit` 表示全站满载，`author_worker_limit` 表示本人已有 2 项运行中。等待期间无需重复提交。
 
 ## 2. 路径与动作
 
@@ -111,6 +118,7 @@
 | POST P/imports/preview | multipart 字段 file 上传 UTF-8 的 TXT 或 Markdown。返回 id、file_id、mode 和 chapters。未提交的预览有效期为 24 小时。缺少 expires_at 的旧预览按预览创建时间加 24 小时计算。到期即拒绝比较和提交，返回 409 invalid_preview，无需等待维护任务 |
 | POST P/imports/{job_id}/commit | 必须带 Idempotency-Key。提交 chapters 和可选的 finalized_count，成功返回 200、chapter_ids、status 和 operation_id。保留原件，不自动启动分析。回执不明时只用原键、原路径、原请求体重放，核对前禁止取消或回收作品 |
 | DELETE P/imports/{job_id} | 默认只取消预览，释放未被引用的原件。可选查询参数 discard_empty=true 还要求 If-Match 为带双引号的作品锁版本，缺失或不匹配返回 412。只允许同时回收目录未变化、无内容且无其他预览的首次导入空书。按作品、分支顺序加锁后复核。剧情线、伏笔、文风、素材授权、写作目标、记忆策略等作者资料和设置均阻止回收。被拒后可不带 discard_empty 单独取消预览。已有内容返回 409 project_changed，已提交返回 409 import_completed |
+| DELETE P/imports/cancel-empty | 取消首次导入预览请求失败前创建的新书。必需 If-Match 为带双引号的作品锁版本，按作品、分支顺序加锁并复核作品仍为空。已有章节、其他导入预览或作者资料时返回 409 project_changed。仅确认仍为空后才移入回收站 |
 | GET B/chapters、POST B/chapters、PATCH C | 按卷分页、创建章节、修改标题与排序，保持章 ID。建章回执不明时保留 client_chapter_id、Idempotency-Key 和请求体。同一新章的非空手写 initial_text 只记一次创作量 |
 | GET C/draft、PUT C/draft | 读取及提交结构化正文，返回当前 revision_id、lock_version、word_count 和 ETag |
 | GET C/revisions、POST C/revisions/{id}/restore | 版本列表含时间、来源及差异入口。恢复返回新的草稿版本，保留旧定稿 |
@@ -268,6 +276,8 @@ SSE 事件按任务单调编号。事件类型包括 queued、started、node_sta
 | 409 | stale_candidate / invalid_transition | 原选区已变化或流程已前进，重取当前结果并对比 |
 | 412 | draft_changed | 旧 ETag 写入失败，保留本机副本，拉取远端稿后由作者合并 |
 | 422 | invalid_scope / missing_input | 多章正文请求、缺乏必填输入、无上限修订均不能排队 |
+| 429 | rate_limited | POST /auth/register 和 /auth/login 按来源与账号各计数，默认注册 5 次/小时、登录 10 次/15 分钟。登录用户名和已绑定邮箱共用账号额度。超限等待窗口结束，返回 retryable=true |
+| 429 | author_queue_limit | 作者已有 20 个排队根任务时拒绝新增或重新入队。原任务状态不变，不新增派发项、事件或回执。释放名额后可重试，已有成功回执仍按原键重放 |
 | 429 / 503 | busy / unavailable | 只用于技术负载或服务不可用。先查原任务，禁止盲目重发模型调用 |
 
 接口走查重点为同键重放、同章异键重复定稿、跨账号任务订阅、回放无副作用和关闭自动提取后返回空任务 ID。机器可读定义见 [OpenAPI 快照](./api/openapi-v1.json)。
@@ -283,7 +293,7 @@ SSE 事件按任务单调编号。事件类型包括 queued、started、node_sta
 }
 ~~~
 
-启用工具时，Worker 在区分正文和工具调用后才发送正文 `delta`。流式参数分片与续租信号不会写成正文。每次模型调用独立计量，成功响应产生 `usage`，价格未知保留未知。读取详情、轨迹与事件不会重新执行。任务提交得到 202 之后，执行错误通过 `GET T` 的 `status`、`queue_reason` 和事件查看。
+启用工具时，Worker 在区分正文和工具调用后才发送正文 `delta`。流式参数分片与续租信号不会写成正文。每次实际调用独立计量。失败或结果不明时仍记录已收到的用量，连接测试同样适用。任务仍在同代运行时，成功响应和已收到用量的失败响应产生 `usage` 事件。金额无依据时保留未知。读取详情、轨迹与事件不会重新执行。任务提交得到 202 之后，执行错误通过 `GET T` 的 `status`、`queue_reason` 和事件查看。
 
 | 阶段 | 返回或原因 | 调用方处理 |
 | --- | --- | --- |

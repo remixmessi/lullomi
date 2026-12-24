@@ -37,6 +37,17 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(native.CONFIG.read_text(), self.template)
         self.assertEqual(native.CONFIG.stat().st_mode & 0o077, 0)
 
+    def test_auth_limits(self):
+        self.template = self.template.replace('real_ip_proxies =', 'real_ip_proxies = 192.0.2.1')
+        cfg = self.parse('postgresql://db.example.com/test')
+        self.assertEqual(cfg['LULLOMI_REAL_IP_PROXIES'], '192.0.2.1')
+        self.assertEqual(cfg['LULLOMI_REGISTER_LIMIT'], '5')
+        self.assertEqual(cfg['LULLOMI_LOGIN_LIMIT'], '10')
+        self.template = '\n'.join(line for line in self.template.splitlines()
+                                  if not line.startswith(('register_limit', 'login_limit', 'real_ip_proxies')))
+        cfg = self.parse('postgresql://db.example.com/test')
+        self.assertFalse(cfg['LULLOMI_REAL_IP_PROXIES'] or cfg['LULLOMI_REGISTER_LIMIT'] or cfg['LULLOMI_LOGIN_LIMIT'])
+
     def test_url(self):
         cfg = self.parse('postgresql://db.example.com:15432/book%20db?sslmode=require', port=9000)
         self.assertEqual(cfg['LULLOMI_HTTP_PORT'], '9000')

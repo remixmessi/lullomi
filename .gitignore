@@ -19,3 +19,6 @@ playwright-report/
 
 # 原生运行私有配置
 /config.conf
+
+# 保留仓库验收依据，避免被全局清单规则忽略
+!/doc/14-后端交付与验收清单.md

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowUpRight,
   BookOpen,
@@ -21,10 +22,31 @@ const props = defineProps<{
   report: S['StudyResults']
   busy: boolean
 }>()
+const route = useRoute(), router = useRouter()
 const emit = defineEmits<{ previous: [generation: number] }>()
 const { run, error, busy: saving } = useAction()
 const dimension = ref(''),
   positions = ref(new Map<string, number>())
+watch(() => props.entry.id, () => {
+  dimension.value = ''
+  positions.value = new Map()
+  offsets.value = new Map()
+  related.value = undefined
+  quote.value = undefined
+  reading.value = false
+  readError.value = ''
+  method.value = ''
+  thought.value = ''
+  tags.value = ''
+  title.value = ''
+  saved.value = ''
+  proposed.value = false
+  const name = String(route.query.dimension || '')
+  if (name && groups.value.has(name)) {
+    dimension.value = name
+    positions.value.set(name, Math.max(0, Number(route.query.position || 0)))
+  }
+}, { flush: 'post' })
 const groups = computed(() => {
   const map = new Map<string, S['StudyObservation'][]>(
     orderedDimensions(props.entry.dimensions).map((name) => [name, []]),
@@ -169,15 +191,28 @@ function beforeUnload(e: BeforeUnloadEvent) {
   }
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onMounted(() => {
+  const name = String(route.query.dimension || '')
+  if (name && groups.value.has(name)) {
+    dimension.value = name
+    positions.value.set(name, Math.max(0, Number(route.query.position || 0)))
+  }
+})
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 onBeforeRouteLeave(allowLeave)
-onBeforeRouteUpdate(allowLeave)
+onBeforeRouteUpdate((to, from) => {
+  const internalReportState =
+    to.path === from.path && to.query.run === from.query.run && to.query.task === from.query.task
+  return internalReportState || allowLeave()
+})
 defineExpose({ allowLeave })
 function changeVersion(event: Event) {
   const el = event.target as HTMLSelectElement
   const value = Number(el.value)
   el.value = String(props.report.generation)
   if (allowLeave()) emit('previous', value)
+  else return
+  void router.replace({ query: { ...route.query, generation: String(value) } })
 }
 function select(name: string, position?: number) {
   if (saving.value || props.busy) return
@@ -185,6 +220,9 @@ function select(name: string, position?: number) {
   if (!allowLeave()) return
   dimension.value = name
   if (position !== undefined) positions.value.set(name, position)
+  void router.replace({
+    query: { ...route.query, dimension: name, position: String(position ?? positions.value.get(name) ?? 0) },
+  })
   error.value = ''
   method.value = ''
   thought.value = ''

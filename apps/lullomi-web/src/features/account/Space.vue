@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
-import {useRoute} from 'vue-router'
+import {useRoute,useRouter} from 'vue-router'
 import {SlidersHorizontal,ArrowLeft,BookOpen,CloudCheck,Download,FolderOpen,Monitor,UserRound,Upload,Clock,ChartNoAxesColumn,Type,Library} from '@lucide/vue'
 import {api,list,saveText,useAction,type S} from '../../shared/http'
 import {allowOffline,copies,discardCopy,papers,session,type Copy} from '../../shared/session'
@@ -10,13 +10,14 @@ import Usage from './Usage.vue'
 import Automatic from '../ai/Automatic.vue'
 import Transfer from './Transfer.vue'
 import CloseAccount from './CloseAccount.vue'
+import { offlineCopyLocation } from './offlineLocation'
 const titles:Record<string,string>={profile:'账号资料',preferences:'写作偏好',usage:'用量与费用',automatic:'AI 自动调用',account:'个人空间与数据',devices:'账号与设备',export:'导出个人空间',restore:'备份与恢复','close-account':'注销账号'}
-const route=useRoute(),section=String(route.params.space),user=session(),me=user.me!
+const route=useRoute(),router=useRouter(),section=String(route.params.space),user=session(),me=user.me!
 const {busy,run,error}=useAction(),storage=ref<S['StorageUsage']>(),local=ref<Copy[]>([]),devices=ref<S['DeviceInfo'][]>([])
 function size(value:number){if(!value)return '0 B';if(value<1024)return value+' B';const n=Math.min(Math.floor(Math.log(value)/Math.log(1024)),3);return (value/1024**n).toFixed(1)+' '+['B','KB','MB','GB'][n]}
 async function load(){if(section==='account')storage.value=await api('/me/storage');if(section==='devices'){devices.value=await list('/me/devices');if(!user.shared)local.value=await copies.where('owner').equals(me.id).toArray()}}
 onMounted(()=>run(load))
-function checkOffline(copy:Copy){run(async()=>{if(user.shared)throw Error('请在个人设备登录后核对本机稿件。');const cache=await papers.get(me.id+':'+copy.path.split('/')[2]);if(!cache)throw Error('请先进入本书写作台，重新准备离线资料。');allowOffline(me.id);user.offline=cache})}
+function checkOffline(copy:Copy){run(async()=>{if(user.shared)throw Error('请在个人设备登录后核对本机稿件。');const cache=await papers.get(me.id+':'+copy.path.split('/')[2]);if(!cache)throw Error('请先进入本书写作台，重新准备离线资料。');await router.replace(offlineCopyLocation(cache,copy));allowOffline(me.id);user.offline=cache})}
 function toggleExternal(){
  const enabled=user.me?.preferences.external_allowed===false
  if(enabled&&!confirm('开启账号外发后，已授权的作品和已开启的自动辅助可重新使用模型。确认开启？'))return

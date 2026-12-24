@@ -7,12 +7,13 @@ import UniqueID from '@tiptap/extension-unique-id'
 import {UndoRedo} from '@tiptap/extensions'
 import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {api,Problem,message,type Draft} from '../../shared/http'
-import {session,copies,copyWriter,discardCopy,type Copy} from '../../shared/session'
+import {session,copies,copyWriter,discardCopy,protectDraft,type Copy} from '../../shared/session'
 import {offset,paragraphs,documentFor,type Row} from './document'
 export function useDraft(){
 const user=session(),owner=user.me!.id,personal=!user.shared
 const editor=shallowRef<Editor>(),draft=shallowRef<Draft>(),dirty=ref(false),saving=ref(false),problem=ref(''),conflict=shallowRef<{remote:Draft,local:Copy}>(),composing=ref(false),words=ref(0),selection=shallowRef<[number,number]>(),localOnly=ref(false),path=ref('')
 let writer=copyWriter()
+const clearProtection=protectDraft(owner,()=>dirty.value||composing.value)
 let timer:number|undefined,revision=0,lastRequest='',copyId=crypto.randomUUID() as string,live=true,inflight:Promise<boolean>|undefined
 const status=computed(()=>conflict.value?'版本冲突':composing.value?'输入中':saving.value?'同步中…':dirty.value?localOnly.value?'仅存本机':'待保存':draft.value?'已同步':'读取中…')
 function change(){if(!live)return;dirty.value=true;localOnly.value=false;problem.value='';revision++;lastRequest=crypto.randomUUID();clearTimeout(timer);if(!composing.value){timer=window.setTimeout(()=>void flush(),650);void backup()}}
@@ -24,8 +25,12 @@ function render(current:Draft,rows=current.content_json){
  editorProps:{attributes:{role:'textbox','aria-label':'章节正文',spellcheck:'false'},handleDOMEvents:{compositionstart:()=>{clearTimeout(timer);composing.value=true;return false},compositionend:()=>{composing.value=false;if(dirty.value){void backup();timer=window.setTimeout(()=>void flush(),650)}return false}}},
  onUpdate:change,onSelectionUpdate:({editor:e})=>{const {from,to}=e.state.selection;if(from===to){selection.value=undefined;return}const doc=e.getJSON();selection.value=[offset(doc,from),offset(doc,to)]}})
 }
-async function open(url:string,existing?:Draft,selectedCopy?:string){const d=existing||await api<Draft>(url+'/draft');if(!live)return;path.value=url;copyId=crypto.randomUUID();writer=copyWriter();render(d)
- if(!personal)return;const found=await copies.where('path').equals(url).filter(row=>row.owner===owner).sortBy('time');const ordered=selectedCopy?found.filter(row=>row.key===selectedCopy):found.reverse();for(const other of ordered){
+async function open(url:string,selectedCopy?:string){
+ const found=personal?await copies.where('path').equals(url).filter(row=>row.owner===owner&&!row.newChapter).sortBy('time'):[]
+ const ordered=selectedCopy!==undefined?found.filter(row=>row.key===selectedCopy):found.reverse()
+ if(selectedCopy!==undefined&&!ordered.length)throw Error('指定的本机副本已不存在或不属于本章。写作台保持只读。')
+ const d=await api<Draft>(url+'/draft');if(!live)return;path.value=url;copyId=crypto.randomUUID();writer=copyWriter();render(d)
+ if(!personal)return;for(const other of ordered){
  if(other.paragraphs.map(p=>p.text).join('\n')===d.plain_text){await discardCopy(other);continue}
  conflict.value={remote:d,local:other};break}
 }
@@ -50,5 +55,5 @@ onMounted(()=>{window.addEventListener('beforeunload',unload);window.addEventLis
 onBeforeRouteLeave(flush)
 onBeforeRouteUpdate(flush)
 onBeforeUnmount(()=>{live=false;clearTimeout(timer);editor.value?.destroy();window.removeEventListener('beforeunload',unload);window.removeEventListener('online',online)})
-return{draft,editor,dirty,composing,status,saving,problem,words,conflict,selection,open,render,flush,resolve,path}
+return{draft,editor,dirty,composing,status,saving,problem,words,conflict,selection,open,render,flush,resolve,path,clearProtection}
 }

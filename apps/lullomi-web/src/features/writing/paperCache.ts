@@ -8,7 +8,7 @@ import {
   type PaperCache,
 } from '../../shared/session'
 
-type Directory = Pick<PaperCache, 'chapters' | 'volumes' | 'outlines'> & { orderVersion: number }
+type Directory = Pick<PaperCache, 'chapters' | 'volumes'> & { orderVersion: number }
 
 // 草稿以 ChapterHead 版本为准。批量同步时保留正在编辑的章，仍只缓存五章正文。
 function remember(cache: PaperCache, draft: Draft, pin?: string) {
@@ -39,8 +39,8 @@ export function cacheDraft(
       cache.worlds = prepared.worlds
       cache.people = prepared.people
       cache.title = prepared.title
-      cache.outlines = prepared.outlines
     }
+    // 仅作者明确准备离线资料时允许同版本大纲刷新。旧标签保存正文不会回写大纲。
     if (directory.orderVersion > (cache.orderVersion ?? -1)) {
       const localIds = new Map(cache.chapters.map((c) => [c.id, c.client_chapter_id]))
       cache.chapters = directory.chapters.map((c) => ({
@@ -49,9 +49,11 @@ export function cacheDraft(
       }))
       cache.volumes = directory.volumes
       cache.orderVersion = directory.orderVersion
-      cache.outlines = directory.outlines
+      cache.outlines = prepared?.outlines ?? cache.outlines
       cache.drafts = cache.drafts.filter((d) => cache.chapters.some((c) => c.id === d.chapter_id))
     }
+    if (prepared && directory.orderVersion === (cache.orderVersion ?? -1))
+      cache.outlines = prepared.outlines
     remember(cache, draft)
     await papers.put(JSON.parse(JSON.stringify(cache)))
   })

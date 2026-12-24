@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { Check } from '@lucide/vue'
 import { api, useAction, type S } from '../../shared/http'
 import { session } from '../../shared/session'
@@ -8,6 +8,7 @@ const user = session(),
   { busy, error, run } = useAction(),
   notice = ref('')
 const timezone = ref(String(user.me!.preferences.timezone || 'UTC'))
+let edited=false
 const zones = [
   ...new Set([
     'UTC',
@@ -19,8 +20,15 @@ const zones = [
 const { paper, remember } = personalLayout(user.me!.preferences)
 const form = reactive(paper),
   restore = ref(remember)
+watch([timezone,form,restore],()=>{edited=true},{deep:true})
+onMounted(() => {
+  void run(async () => {
+    const profile = await api<S['AuthorProfile']>('/me')
+    if (user.me?.id === profile.id) user.me = profile
+  })
+})
 watch(() => user.me?.preferences, (preferences) => {
-  if (!preferences) return
+  if (!preferences || edited) return
   timezone.value = String(preferences.timezone || 'UTC')
   const next = personalLayout(preferences)
   Object.assign(form, next.paper)
@@ -36,6 +44,8 @@ function save() {
       layout: { font, size, height, spacing, indent, typewriter, remember: restore.value },
     })
     if (user.me?.id === row.id) {
+      edited=false
+      edited=false
       user.me = row
       notice.value = '写作偏好已保存'
     }

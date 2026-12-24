@@ -2,11 +2,13 @@
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { BookOpen, RefreshCw, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { api, list, taskLabels, useAction, message, type S } from '../../shared/http'
+import { useRoute } from 'vue-router'
 import { follow } from '../../shared/events'
 import { chapterProgress, labels } from './study'
 import StudyReport from './StudyReport.vue'
 
 const props = defineProps<{ base: string; detail: S['StudyDetail']; entry: S['StudyRunInfo'] }>()
+const route = useRoute()
 const emit = defineEmits<{ updated: [rows: S['StudyRunInfo'][]] }>()
 const reader = ref<InstanceType<typeof StudyReport>>()
 function allowLeave() {
@@ -90,8 +92,10 @@ async function refresh(id: number) {
     if (seq !== id) return false
     emit('updated', rows)
     const latest = rows.find((row) => row.id === props.entry.id)?.report_generation
-    if (latest != null) {
-      const result = await api<S['StudyResults']>(path + '/report?generation=' + latest)
+    const requested = Number(route.query.generation || 0)
+    const generation = requested > 0 ? requested : latest
+    if (generation != null) {
+      const result = await api<S['StudyResults']>(path + '/report?generation=' + generation)
       if (seq === id) report.value = result
     }
     return false

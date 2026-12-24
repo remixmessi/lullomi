@@ -28,6 +28,7 @@ const props = defineProps<{
   note: string
 }>()
 const emit = defineEmits<{ saved: [Recipe]; edit: [Recipe?] }>()
+const editor = ref<InstanceType<typeof SkillEditor>>()
 const skill = props.kind === 'skills',
   base = '/' + props.kind
 const tabs = skill
@@ -77,6 +78,7 @@ function reset() {
 watch(chosen, () => (key.value = crypto.randomUUID()))
 function switchTab(n: number) {
   if (busy.value) return
+  if (tab.value === 0 && skill && editor.value?.allowLeave() === false) return
   reset()
   q.value = notice.value = ''
   tab.value = n
@@ -91,6 +93,10 @@ function switchTab(n: number) {
       )
     })
 }
+function allowLeave() {
+  return !skill || editor.value?.allowLeave() !== false
+}
+defineExpose({ allowLeave })
 onMounted(() => {
   notice.value = props.note
   list<Book>('/projects')
@@ -222,6 +228,7 @@ function accept() {
   <p v-if="notice" role="status">{{ notice }}</p>
   <SkillEditor
     v-if="tab === 0 && skill"
+    ref="editor"
     :selected="selected"
     :rows="rows"
     :agents="agents"

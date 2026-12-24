@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import {computed,onMounted,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
+import {computed,onMounted,onBeforeUnmount,ref,shallowRef} from 'vue'
 import {useRoute} from 'vue-router'
 import {CloudOff,CloudUpload,Download,Plus} from '@lucide/vue'
 import {list,message,Problem,saveText,type Chapter,type Draft,type S} from '../../shared/http'
-import {copies,copyWriter,matchingCopy,offlineOwner,papers,session,type Copy,type PaperCache} from '../../shared/session'
+import {copies,copyWriter,matchingCopy,offlineOwner,papers,protectDraft,session,type Copy,type PaperCache} from '../../shared/session'
 import {syncCopy,textOf,verifyOwner} from './offline'
 import {acceptDraft} from './paperCache'
+import {copyChapter,offlineTarget} from './copyTarget'
 import Modal from '../../shared/Modal.vue'
 const props=defineProps<{cache:PaperCache}>(),user=session(),route=useRoute()
 const data=props.cache,scope=data.base+'/chapters/'
@@ -14,7 +15,7 @@ const saveFailed=ref(false)
 const local=shallowRef<Copy[]>([]),drafts=ref(data.drafts),volumes=ref(data.volumes),chapterList=ref(data.chapters)
 const selected=ref(''),text=ref(''),create=ref(false),title=ref(''),volume=ref(''),lost=ref<Copy>(),conflict=ref<{local:Copy,remote:Draft,path:string,created?:Chapter}>()
 const copy=computed(()=>local.value.find(c=>c.key===selected.value)),baseDraft=computed(()=>drafts.value.find(d=>d.chapter_id===selected.value))
-watch(()=>route.query.copy,(key)=>{if(typeof key==='string')selected.value=key})
+const clearProtection=protectDraft(data.owner,()=>dirty.value||saveFailed.value||composing.value)
 const hasTarget=computed(()=>!!(copy.value||baseDraft.value))
 const readOnlyMessage='当前稿件已不在本机，仅可查看。请另选章节或下载本机稿。'
 const changedMessage='本机副本已在其他标签页变化，请刷新核对。'
@@ -31,7 +32,11 @@ function receive(e:Event){
  if(value===text.value)return
  text.value=value;change()
 }
-function finishComposition(e:CompositionEvent){composing.value=false;receive(e)}
+function finishComposition(e:CompositionEvent){
+ const value=(e.target as HTMLTextAreaElement).value
+ if(value!==text.value){text.value=value;change()}
+ composing.value=false
+}
 function failed(){
  saveFailed.value=dirty.value=true
  error.value='本机保存失败，请先下载副本，保持页面开启。'
@@ -74,7 +79,7 @@ async function createChapter(){
    await copies.add(row);local.value=[row,...local.value];create.value=false;busy.value=false;select(row.key)
  }catch{error.value='无法在本机保存新章。'}finally{busy.value=false}
 }
-function readCopies(){return copies.where('owner').equals(data.owner).filter(c=>c.path.startsWith(scope)).reverse().sortBy('time')}
+function readCopies(){return copies.where('owner').equals(data.owner).filter(c=>!!copyChapter(c,data.owner,data.base)).reverse().sortBy('time')}
 // 从同一份持久化快照恢复选中项。副本失效时只允许回到它对应的服务器章节。
 async function refresh(target?:string,previous?:Copy){
  const [rows,cache]=await papers.db.transaction('r',papers,copies,()=>Promise.all([readCopies(),papers.get(data.key)]))
@@ -83,8 +88,14 @@ async function refresh(target?:string,previous?:Copy){
  local.value=rows;drafts.value=cache.drafts;chapterList.value=cache.chapters
  if(!lost.value)volumes.value=cache.volumes
  if(target===undefined){
+   const requested=route.query.copy
    const id=String(route.params.chapter||'')
-   target=rows[0]?.key||cache.drafts.find(d=>d.chapter_id===id)?.chapter_id||cache.drafts[0]?.chapter_id||''
+   target=offlineTarget(cache,rows,id,requested===undefined?undefined:typeof requested==='string'?requested:'')
+   if(!target||String(route.params.id)!==data.book){
+     busy.value=false;selected.value='';text.value='';writer=copyWriter()
+     error.value=requested!==undefined?'指定的本机副本已不存在或不属于本章，请返回设备页重新选择。':id?'此章节不在本机缓存中，写作台保持只读。':readOnlyMessage
+     return
+   }
  }else if(previous&&target===previous.key&&!rows.some(c=>c.key===target)){
    const client=previous.newChapter?.id
    target=client?cache.chapters.find(c=>c.client_chapter_id===client)?.id||'':previous.path.slice(scope.length)
@@ -176,7 +187,7 @@ onBeforeUnmount(()=>{alive=false;clearInterval(timer);document.removeEventListen
 <button v-for="c in local" :key="c.key" class="item between" :class="{chosen:c.key===selected}" @click="select(c.key)">{{copyTitle(c)}}<small>仅存本机</small></button>
 <h3>最近章节</h3><template v-for="chapter in chapterList" :key="chapter.id"><button v-if="drafts.some(d=>d.chapter_id===chapter.id)&&!local.some(c=>c.path===scope+chapter.id)" class="item" :class="{chosen:chapter.id===selected}" @click="select(chapter.id)">{{chapter.title}}</button></template>
 <details><summary>全部目录</summary><p v-for="c in chapterList" :key="c.id">{{c.title}}</p></details></aside>
-<section class="card stack"><h1>{{label}}</h1><textarea aria-label="离线正文" :readonly="busy||!hasTarget" :value="text" @compositionstart="composing=true" @compositionend="finishComposition" @input="receive"/><div class="row between"><small>{{Array.from(text.replace(/\s/g,'')).length}} 字</small><button @click="saveText(label+'.txt',text)"><Download/>下载本机稿</button></div></section>
+<section class="card stack"><h1>{{label}}</h1><textarea aria-label="离线正文" :readonly="busy||!hasTarget" :value="text" @compositionstart="composing=true" @compositionend="finishComposition" @input="receive"/><div class="row between"><small>{{Array.from(text.replace(/\s/g,'')).length}} 字</small><button @click="saveText(label+'.txt',text);dirty=false;saveFailed=false;clearProtection()"><Download/>下载本机稿</button></div></section>
 <aside class="stack"><h3>离线资料</h3><details v-for="o in data.outlines" :key="o.id"><summary>{{o.title}}</summary><p class="prose">{{o.body}}</p></details><details v-for="e in data.people" :key="e.id"><summary>{{e.name}}</summary><p v-for="(v,k) in e.attributes" :key="k">{{k}}　{{v}}</p></details><details v-for="w in data.worlds" :key="w.id"><summary>{{w.name}}</summary><p>{{w.description}}</p><p v-for="(rule,k) in w.rules" :key="k">{{k}}　{{rule}}</p></details><small>资料来自上次离线准备。重连后核对身份和正文版本，再同步修改。</small></aside></div>
 <Modal v-if="create" title="离线新章" @close="create=false"><form class="stack" @submit.prevent="createChapter"><label>章节标题<input required maxlength="200" v-model.trim="title"></label><label>所属分卷<select v-model="volume"><option value="">未分卷</option><option v-for="v in volumes" :key="v.id" :value="v.id">{{v.title}}</option></select></label><button class="primary" :disabled="busy||!title">保存到本机</button></form></Modal>
 <Modal v-if="lost" title="离线新章 · 重新选卷" @close="lost=undefined"><div class="stack"><h3>{{copyTitle(lost)}}</h3><p>原分卷已不可用。请选择新位置，本机稿件会保留。</p><div class="prose scroll">{{textOf(lost)}}</div><label>保存到<select v-model="volume"><option value="">未分卷</option><option v-for="v in volumes" :key="v.id" :value="v.id">{{v.title}}</option></select></label><button @click="saveText(copyTitle(lost)+'.txt',textOf(lost))">导出本机稿</button><button class="primary" :disabled="busy" @click="relocate">确认并同步</button></div></Modal>

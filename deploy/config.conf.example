@@ -31,6 +31,11 @@ secret =
 model_key =
 # 允许使用的内网模型地址，多个地址以英文逗号分隔。
 private_endpoints =
+# 每个来源地址和每个账号各自的次数上限。注册按小时，登录按 15 分钟。
+register_limit = 5
+login_limit = 10
+# 可选，逗号分隔的直连代理 IP。仅在代理覆盖写入 X-Real-IP 时填写。
+real_ip_proxies =
 
 [mail]
 # 可选 SMTP 发信设置。留空时不启用。

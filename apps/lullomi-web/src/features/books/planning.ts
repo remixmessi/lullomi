@@ -26,11 +26,14 @@ export function restore(items: Plan[]): Guide {
       !steps[data.step] ||
       !data.fields ||
       !Array.isArray(data.locked) ||
-      !Object.values(data.fields).every((s) => typeof s === 'string')
+      !Object.entries(data.fields).every(
+        ([label, value]) =>
+          steps.some((step) => step.fields.includes(label)) && typeof value === 'string',
+      )
     )
       continue
     const draft = checkpoint({ step: data.step, fields: data.fields, locked: data.locked })
-    if (Object.keys(draft.fields).length) return draft
+    return draft
   }
   return { step: 0, fields: {}, locked: [] }
 }
