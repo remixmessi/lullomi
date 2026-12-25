@@ -1,6 +1,6 @@
--- PostgreSQL 16+，适用于 0002（手动库已执行 04），目标 domains.0003_review_controls。
+-- PostgreSQL 16+，适用于 0002（独立设计库已执行 04），目标 domains.0003_review_controls。
 -- 先停 API 与 Worker、备份并核验。服务身份和 stamp_record 必须存在，旧计数原样保留。
--- 仅供手动库单次执行，不可与对应 Django 迁移叠加。重复执行会报错并回滚。
+-- 仅用于独立设计库对照，不用于部署，不可与对应 Django 迁移叠加。重复执行会报错并回滚。
 BEGIN;
 SET LOCAL lullomi.actor_id = '00000000-0000-4000-8000-000000000001';
 ALTER TABLE lullomi.rate_limit_bucket

@@ -2,6 +2,35 @@
 
 [运行说明](../apps/lullomi-web/README.md) · [后端交接](./16-后端接口交接.md) · [第二版原型](./UI原型/第二版/README.md) · [142 张图与验收对照](./18-Web原型与验收对照.md) · [验收用例](./11-测试与验收.md) · [部署](../deploy/README.md)
 
+## 2026-12-25 删除策划对话与统一新书入口
+
+第 1、2 批，SD-01、19、23，U01、U02、A10，原型 08～10。[对话列表](../apps/lullomi-web/src/features/books/DiscussionSessions.vue)提供删除确认。当前会话删除后回到空白会话，删除其他会话保留当前未发送内容；丢失回执使用原幂等键核对。CreateBook.vue 让自由创作、引导策划和 AI 对话共用页头及入口导航，桌面与窄屏分别布局。
+
+隔离浏览器专项 7 项通过，包含 1440、390、320 px 三种宽度的入口对齐和删除流程。类型检查、生产构建通过。后端隔离完整回归 496 项通过。完整 Web 单测和完整浏览器套件没有在本轮末尾重跑。截图与边界、回退见[变更说明](../specs/changes/planning-delete-unified-header/spec.md#验证记录)。未运行真实模型、真机或线上站点，无数据库变更。
+
+## 2026-12-25 策划对话列表、阅读与直接发送
+
+第 1、2 批，SD-01、19、23，U01、U02、A10，原型 10。[新书对话](../apps/lullomi-web/src/features/books/NewDiscussion.vue)新增可切换列表、点选即回答、组合方向和专注阅读。[已有作品](../apps/lullomi-web/src/features/books/Discussion.vue)保留外发授权与三套方案。两处均可直接发送、按快捷键或先预览，输入区留在视口内。使用隔离 API、Worker、PostgreSQL、回环模型及 Chrome 通过模型与策划 54 项浏览器测试。Web 单测 40 项、类型检查和生产构建通过。[用例 38](./18-Web原型与验收对照.md#e38)及[112～118](./18-Web原型与验收对照.md#e112)覆盖窄屏、长回复、输入隔离、撤权和丢失回执。未使用真实模型或移动设备，站点未重新部署。详见[实测尺寸、证据与回退](../specs/changes/planning-agent-session-choices/spec.md#验证记录)。
+
+## 2026-12-25 新书策划 Agent 会话
+
+第 1、2 批，SD-01、19、23，U01、U02、A10，原型 10。[个人策划页](../apps/lullomi-web/src/features/books/NewDiscussion.vue)支持真实分片显示、停止、改问、待发、断线续读、压缩预览和编辑、只读工具、分支重做与确认建书。Web 40 项单测、类型检查和生产构建通过。独立 API、Worker、隔离数据库、回环模型与 Chrome 完成 [模型](../apps/lullomi-web/e2e/model.spec.ts)及[策划](../apps/lullomi-web/e2e/planning.spec.ts)共 47 项浏览器回归。没有代发真实请求。具体证据、未测项和回退见[变更说明](../specs/changes/planning-agent-runtime/spec.md#验证记录)。
+
+## 2026-12-25 旧库策划发送错误说明
+
+第 1、2 批，SD-19、23，U02。修复前通用冲突显示注册重名。[错误映射](../apps/lullomi-web/src/shared/http.ts)仅在注册时使用名称或邮箱提示。[单测](../apps/lullomi-web/tests/http.test.ts)先失败后通过，Web 共 38 项通过，生产构建和类型检查通过。升级后在隔离站点运行策划浏览器专项 7 项通过。另以 Chrome、回环模型、独立 API 和 Worker 从 0004 实测错误提示与输入保留，升级后同页主动重发只调用一次且没有提前建书。实际站点仅核对页面和服务状态，未代发。详见[验证与回退](../specs/changes/discussion-schema-conflict/spec.md)。
+
+## 2026-12-25 新书先对话再创建
+
+第 1、2 批，SD-01、19、23，U01、U02、A10，原型 10、25。[新书对话](../apps/lullomi-web/src/features/books/NewDiscussion.vue)按轮核对发送内容，作者可引用、追问、锁定、恢复和核对资料，最后确认才建书。[已有作品](../apps/lullomi-web/src/features/books/Discussion.vue)保留独立授权及三方向提案。变更依据、命令和回退见[本次说明](../specs/changes/planning-dialogue-preview/spec.md)与[后端记录](./15-后端实现与验证记录.md)。
+
+CHAT-W 合成数据，Node 24.22.3、Chrome、同源 ASGI、独立 Python Worker、隔离 PostgreSQL 16.2 和本地回环模拟模型。修复前新书两轮用例失败，补测返回讨论后重开核对框发现书名丢失，保留同页修改后通过。`npm test` 37 项、`npm run typecheck`、`npm run build -- --outDir "$RUN/web" --emptyOutDir` 通过。`openapi-typescript` 重新生成后 `cmp` 与 [Web 类型](../apps/lullomi-web/src/shared/api.d.ts)一致。
+
+- `npm run test:e2e -- --output="$RUN/broad-out" e2e/planning.spec.ts e2e/model.spec.ts e2e/navigation.spec.ts` 通过 69 项，包括新书和旧稿、已有作品三方案、引导、无模型手写和导航。
+- 优化长回复定位后，补测预览后撤权、从「继续策划」重读大纲和人物锁。`npm run test:e2e -- --output="$RUN/chat-final-out" e2e/planning.spec.ts e2e/model.spec.ts -g '策划对话|同一本书的 AI 策划|引导策划|策划组合'` 通过 11 项，与上一组有重叠。[模型专项](../apps/lullomi-web/e2e/model.spec.ts)和[策划专项](../apps/lullomi-web/e2e/planning.spec.ts)核对两轮确认前作品数为零、未引用备选与私下修改不外发、确认后仅一本、双标签、两类回执丢失、进度失败恢复、另页配置。检查 1440×960 与 390×844 视口，无横向溢出。
+
+刷新可恢复已提交的问答及草案，本页未提交的编辑不会跨刷新保存。未测真实供应商、真机、其他浏览器、线上部署及 Web 其余套件。上线先按 [0005 迁移说明](../deploy/README.md#用脚本更新已有站点)升级，回退时配套恢复 API、Worker 与 Web。
+
 ## 2026-12-25 拆书删除与离开失败复审
 
 Web 第 4 批，SD-27、SD-32，U16～U18、G05。删除期间禁用报告入口，成功时立即清空当前拆书，失败时保留可读记录。报告直链按原地址恢复。需改写地址的操作等待用户最后一次跳转结束。实现、命令、回退和验证范围见[复审记录](../specs/changes/web-navigation-modes/spec.md#2026-12-25-拆书删除与离开失败复审)。

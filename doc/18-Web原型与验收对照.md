@@ -29,9 +29,9 @@
 
 | 设计图 | 主要组件 | 对照结果 | 用例 | 实测范围或待核内容 |
 | --- | --- | --- | --- | --- |
-| [08 新书 · 自由创作](./UI原型/第二版/index.html#8) | [CreateBook](../apps/lullomi-web/src/features/books/CreateBook.vue) | 已测操作 | [1](#e1)、[58](#e58)、[59](#e59) | 无模型建书、封面预览及语言选择，回执丢失后不重复建书或创建第一章 |
-| [09 新书 · 引导策划](./UI原型/第二版/index.html#9) | [CreateBook](../apps/lullomi-web/src/features/books/CreateBook.vue) | 已测操作 | [57](#e57) | 五步引导、跳过、锁定、保存退出与继续 |
-| [10 新书 · AI 对话](./UI原型/第二版/index.html#10) | [Discussion](../apps/lullomi-web/src/features/books/Discussion.vue) | 已测操作 | [38](#e38) | 单轮三套方案，核对本轮内容后追问 |
+| [08 新书 · 自由创作](./UI原型/第二版/index.html#8) | [CreateBook](../apps/lullomi-web/src/features/books/CreateBook.vue) | 已测操作 | [1](#e1)、[58](#e58)、[59](#e59)、[123](#e123) | 无模型建书、封面预览及语言选择，回执丢失后不重复建书或创建第一章；与其他入口共享页头 |
+| [09 新书 · 引导策划](./UI原型/第二版/index.html#9) | [CreateBook](../apps/lullomi-web/src/features/books/CreateBook.vue) | 已测操作 | [57](#e57)、[123](#e123) | 五步引导、跳过、锁定、保存退出与继续；与其他入口共享页头 |
+| [10 新书 · AI 对话](./UI原型/第二版/index.html#10) | [NewDiscussion](../apps/lullomi-web/src/features/books/NewDiscussion.vue)、[Discussion](../apps/lullomi-web/src/features/books/Discussion.vue) | 已测操作 | [105](#e105)、[106](#e106)、[107](#e107)～[118](#e118)、[119](#e119)～[122](#e122)、[38](#e38)、[123](#e123) | 无书名多轮策划，列表切换、删除、长回复阅读、直接发送、点选、流式回复、停止、压缩、工具和分支，确认后建书。已有书单轮三方案 |
 | [11 导入旧稿 · 选择文件](./UI原型/第二版/index.html#11) | [ImportBook](../apps/lullomi-web/src/features/import/ImportBook.vue) | 已测操作 | [13](#e13)、[84](#e84) | 上传合成 TXT，未授权前不调用模型。重选释放旧预览，取消时可回收空书 |
 | [12 导入旧稿 · 核对分章](./UI原型/第二版/index.html#12) | [ImportBook](../apps/lullomi-web/src/features/import/ImportBook.vue) | 已测操作 | [13](#e13) | 改分章边界与标题 |
 | [13 导入旧稿 · 确认](./UI原型/第二版/index.html#13) | [ImportBook](../apps/lullomi-web/src/features/import/ImportBook.vue) | 已测操作 | [13](#e13)、[82](#e82) | 确认导入后核对末章并手写，回执丢失时先核对结果 |
@@ -288,7 +288,7 @@
 | <a id="e35"></a>35 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 逐章先读、失败缺口、手动重试和旧代次互不覆盖 |
 | <a id="e36"></a>36 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 拆书研读保留维度位置，旧目录、笔记与文风独立 |
 | <a id="e37"></a>37 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 恢复不含原件的拆书仍可查看报告，不能对读和重新发送 |
-| <a id="e38"></a>38 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 同一本书的 AI 策划按次确认三套方向，只引用点选的上轮方案 |
+| <a id="e38"></a>38 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 同一本书的 AI 策划明确授权后直接发送，只引用点选的上轮方案 |
 | <a id="e39"></a>39 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 并行审核明确失败后保留正文和另一份意见，作者只重试失败节点 |
 | <a id="e40"></a>40 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 拆书六个维度逐项对读，回到报告不再发起模型调用 |
 | <a id="e41"></a>41 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 选区三稿逐段组合，合并前后只替换选中内容 |
@@ -355,3 +355,22 @@
 | <a id="e102"></a>102 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 另一标签页恢复时拒绝旧确认，刷新清除旧选择 |
 | <a id="e103"></a>103 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 多项回收时只清理所选角色，回执丢失后同键重试 |
 | <a id="e104"></a>104 | [agentManagement](../apps/lullomi-web/e2e/agentManagement.spec.ts) | 删除提交成功后目录断网，仍可新建并进入回收站 |
+| <a id="e105"></a>105 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 新书策划对话连续追问、锁定、恢复，作者最终确认才建书 |
+| <a id="e106"></a>106 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划对话从最近记录继续，建书回执丢失和两个标签确认只建一本 |
+| <a id="e107"></a>107 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划 Agent 等待首字可停，流中刷新保留片段，待发追问不会自动发送 |
+| <a id="e108"></a>108 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划 Agent 压缩后查询草案，使用量和备选隔离，从历史轮分支 |
+| <a id="e109"></a>109 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划 Agent 生成中改问须重新预览，已取消的问题可以回看 |
+| <a id="e110"></a>110 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划 Agent 编辑压缩纪要，重新生成保留旧对话，不带入旧答案 |
+| <a id="e111"></a>111 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划 Agent 首轮重做和对话内查找，分支彼此独立 |
+| <a id="e112"></a>112 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划工作区长回复独立滚动，点选直接续聊，跨会话与窄屏恢复 |
+| <a id="e113"></a>113 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划点选回执丢失后主动核对，复用原键且不重复调用 |
+| <a id="e114"></a>114 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划点选时撤回授权，不发送输入框内容或改写草案 |
+| <a id="e115"></a>115 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 策划方向可组合后直接发送，自行回答仍可预览且不携带未选项 |
+| <a id="e116"></a>116 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 流式回复切换对话后可继续阅读，上翻期间结束生成不跳到底部 |
+| <a id="e117"></a>117 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 手写策划点击或快捷键直接发送，输入法与重复点击不会误发 |
+| <a id="e118"></a>118 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 手写直发在范围校验失败与回执丢失后保留内容，手动重试只调用一次 |
+| <a id="e119"></a>119 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 删除对话可取消，删除其他项保留当前输入，窄屏删除当前项后回到空白会话 |
+| <a id="e120"></a>120 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 生成中删除会停止任务；删除回执丢失时同键重试，旧链接不再显示内容 |
+| <a id="e121"></a>121 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 删除源对话后，仍被分支引用的完成轮次可读并可继续分支 |
+| <a id="e122"></a>122 | [model](../apps/lullomi-web/e2e/model.spec.ts) | 删除确认期间会话已在另一标签续聊时拒绝旧版本删除 |
+| <a id="e123"></a>123 | [planning](../apps/lullomi-web/e2e/planning.spec.ts) | 自由创作、引导策划和 AI 对话的页头在 1440、390、320 px 下对齐，切换入口保留表单 |

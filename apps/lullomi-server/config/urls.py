@@ -49,6 +49,7 @@ for module in [
     "automation",
     "presets",
     "planning",
+    "discussions",
     "api",
     "agents",
     "agent_templates",

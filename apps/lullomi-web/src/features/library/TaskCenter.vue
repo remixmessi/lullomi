@@ -12,7 +12,7 @@ const props=defineProps<{book?:Book,books:Book[]}>()
 const route=useRoute(),notifying=computed(()=>route.query.notice==='1')
 const {busy,error,run}=useAction(),tasks=ref<S['TaskInfo'][]>([]),notices=ref<S['NotificationInfo'][]>([]),filter=ref('all')
 const path=props.book?branch(props.book):''
-const kinds:Record<string,string>={write:'单章写作',inline:'续写',review:'审稿',analyze_history:'旧稿分析',analysis:'旧稿分析',planning:'策划提案',extract:'提取记忆',study:'拆书',question:'问这本书',debug:'节点调试'}
+const kinds:Record<string,string>={write:'单章写作',inline:'续写',review:'审稿',analyze_history:'旧稿分析',analysis:'旧稿分析',book_discussion:'新书策划对话',planning:'策划提案',extract:'提取记忆',study:'拆书',question:'问这本书',debug:'节点调试'}
 const labels:Record<string,string>={pause:'暂停',resume:'继续任务',cancel:'取消任务',retry_node:'重试失败节点'}
 const reasons:Record<string,string>={model_error:'模型服务拒绝了本次请求',waiting_for_worker:'等待后台接单',author_queue_limit:'定稿已保存，记忆提取未排入队列。请等排队任务少于 20 项后，在任务详情中重试。',author_worker_limit:'你已有 2 项任务正在运行，空出后会自动开始。',worker_limit:'站点的执行位已满，空出后会自动开始',site_restored:'站点刚完成恢复，请核对版本和授权后再继续',stale_revision:'原文已换版',external_forbidden:'外发授权已关闭',uncertain:'外部请求结果不明，请先核对服务商的记录。'}
 const trace=ref<S['TraceEntry'][]>([])
@@ -25,6 +25,7 @@ const rows=computed(()=>tasks.value.filter(t=>filter.value==='all'||(filter.valu
 const work=(id:string|null)=>props.books.find(b=>b.id===id)
 const kind=(k:string|null,ch:string|null)=>k==='review'?(ch?'单章审稿':'批量审稿'):k&&kinds[k]||'后台任务'
 function destination(id:string,kind:string|null,ch:string|null,project?:string|null,study?:string|null){
+ if(kind==='book_discussion')return '/new?mode=dialogue&discussion='+id
  if(study)return '/study/'+study+'?task='+id
  if(!project||!work(project))return ''
  const base='/book/'+project
@@ -70,7 +71,7 @@ function control(key:string){
 <p v-if="error||failure" class="error" role="alert">{{error||failure}}</p>
 <template v-if="notifying"><p v-if="!notices.length&&!busy" class="empty">暂无通知。</p>
 <article v-for="n in notices" :key="n.id" class="card row wrap"><span class="spot" :class="{read:n.read_at}"><Check v-if="n.read_at"/><Clock v-else/></span>
-<div><h3>{{kind(n.kind,n.chapter_id)}} · {{taskLabels[n.event_kind||'']||'任务更新'}}</h3><small>{{n.study_id?'拆书资料':work(n.project_id)?.title||'原作品不可用'}}　{{new Date(n.created_at).toLocaleString()}}</small></div>
+<div><h3>{{kind(n.kind,n.chapter_id)}} · {{taskLabels[n.event_kind||'']||'任务更新'}}</h3><small>{{n.kind==='book_discussion'?'个人策划':n.study_id?'拆书资料':work(n.project_id)?.title||'原作品不可用'}}　{{new Date(n.created_at).toLocaleString()}}</small></div>
 <div class="right wrap"><button v-if="!n.read_at" :disabled="busy" @click="mark(n)">标为已读</button><small v-else>已读</small>
 <RouterLink v-if="destination(n.task_id,n.kind,n.chapter_id,n.project_id,n.study_id)" :to="destination(n.task_id,n.kind,n.chapter_id,n.project_id,n.study_id)">查看来源<ArrowRight/></RouterLink></div></article></template>
 <template v-else><div class="row wrap"><button v-for="(v,k) in {all:'全部',active:'进行中',attention:'需要处理'}" :key="k" :class="['outline tiny',{chosen:filter===k}]" @click="filter=k">{{v}}</button></div>

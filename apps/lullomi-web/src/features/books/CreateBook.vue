@@ -7,12 +7,19 @@ import CoverPicker from './CoverPicker.vue'
 import Cover from '../../shared/Cover.vue'
 import { languages, coverData } from './identity'
 import Discussion from './Discussion.vue'
+import NewDiscussion from './NewDiscussion.vue'
 import { steps, checkpoint, restore, type Plan, type Guide } from './planning'
 const router = useRouter(),
   route = useRoute(),
   existing = String(route.query.book || '')
 const modes = { free: '自由创作', wizard: '引导策划', dialogue: 'AI 对话' }
-const mode = ref<keyof typeof modes>(route.query.mode === 'wizard' || existing ? 'wizard' : 'free')
+const mode = ref<keyof typeof modes>(
+  route.query.mode === 'dialogue'
+    ? 'dialogue'
+    : route.query.mode === 'wizard' || existing
+      ? 'wizard'
+      : 'free',
+)
 const book = ref<Book>(),
   allowed = ref(false),
   items = ref<Plan[]>([]),
@@ -26,8 +33,8 @@ const guide = ref<Guide>(restore([])),
   saved = ref(''),
   ready = ref(!existing),
   working = ref(false),
-  hasDiscussion = ref(false)
-const discussion = ref<InstanceType<typeof Discussion>>()
+  hasDiscussion = ref(mode.value === 'dialogue')
+const discussion = ref<{ dirty: boolean }>()
 const { error, busy, run } = useAction()
 const disabled = computed(() => busy.value || working.value || readingCover.value || !ready.value)
 const base = computed(() => (book.value ? '/book/' + book.value.id : ''))
@@ -149,8 +156,17 @@ async function saveGuide(b: Book) {
   saved.value = signature
   await refresh()
 }
+async function created(result: Book) {
+  departing = true
+  try {
+    await router.replace('/book/' + result.id + '?tab=outlines')
+  } finally {
+    departing = false
+  }
+}
 function finish(target: 'write' | 'exit' | 'outline') {
-  if (discussion.value?.dirty && !confirm('未发送的问题不会保存，确定继续吗？')) return
+  if (discussion.value?.dirty && !confirm('对话里未发送的问题和本页修改不会保存，确定继续吗？'))
+    return
   run(async () => {
     const b = await prepare()
     await saveGuide(b)
@@ -163,7 +179,11 @@ function finish(target: 'write' | 'exit' | 'outline') {
       const rows = await list<Chapter>(path)
       const ch = requested
         ? rows.find((row) => row.id === requested)
-        : rows[0] || (await api<Chapter>(path, 'POST', { title: '未命名章节', client_chapter_id: firstChapter }))
+        : rows[0] ||
+          (await api<Chapter>(path, 'POST', {
+            title: '未命名章节',
+            client_chapter_id: firstChapter,
+          }))
       if (!ch) throw Error('原章节已不在当前目录中，请从作品概览重新选择章节。')
       url = base.value + '/write/' + ch.id
     }
@@ -177,23 +197,19 @@ function finish(target: 'write' | 'exit' | 'outline') {
 }
 </script>
 <template>
-  <main class="page stack planning">
-    <header class="row between wrap">
-      <h1>{{ book ? '作品策划' : '新建作品' }}</h1>
-      <div class="row wrap">
+  <main class="page stack planning" :class="{ 'chat-page': ready && mode === 'dialogue' }">
+    <header class="planning-header row between">
+      <div class="row">
+        <h1>{{ book ? '作品策划' : '新建作品' }}</h1>
         <RouterLink :to="base || '/'">{{ book ? '作品概览' : '返回书架' }}</RouterLink><button
+          v-if="book || mode !== 'dialogue'"
           :disabled="!valid"
           @click="finish('exit')"
         >
           保存并退出
         </button>
       </div>
-    </header>
-    <p v-if="error" class="error" role="alert">
-      {{ error }} <button v-if="!ready" @click="init">重新读取</button>
-    </p>
-    <template v-if="ready">
-      <nav class="tabs" aria-label="创作入口">
+      <nav v-if="ready" class="tabs" aria-label="创作入口">
         <button
           v-for="(value, key) in modes"
           :key="key"
@@ -205,6 +221,11 @@ function finish(target: 'write' | 'exit' | 'outline') {
           {{ value }}
         </button>
       </nav>
+    </header>
+    <p v-if="error" class="error" role="alert">
+      {{ error }} <button v-if="!ready" @click="init">重新读取</button>
+    </p>
+    <template v-if="ready">
       <datalist id="genres">
         <option
           v-for="item in ['悬疑', '都市', '言情', '科幻', '奇幻', '历史', '仙侠', '现实']"
@@ -374,23 +395,23 @@ function finish(target: 'write' | 'exit' | 'outline') {
         </div>
       </template>
       <template v-if="hasDiscussion">
-        <div v-show="mode === 'dialogue'" class="stack">
-          <label v-if="!book"
-            >书名<input
-              v-model="title"
-              maxlength="200"
-              :disabled="disabled"
-              placeholder="为作品取一个名字"
-          /></label>
+        <div v-show="mode === 'dialogue'" class="stack discussion-host">
+          <NewDiscussion
+            v-if="!book"
+            ref="discussion"
+            :metadata="metadata"
+            :guide="data"
+            @working="working = $event"
+            @created="created"
+          />
           <Discussion
+            v-else
             ref="discussion"
             :book="book"
             :items="items"
-            :allowed="allowed"
-            :ready="valid"
-            :prepare="prepare"
+            v-model:allowed="allowed"
+            :ready="!disabled"
             :refresh="refresh"
-            @authorized="allowed = true"
             @working="working = $event"
           >
             <section class="card stack summary">
@@ -510,6 +531,83 @@ function finish(target: 'write' | 'exit' | 'outline') {
   .planning .outline,
   .planning .primary {
     padding-inline: 13px;
+  }
+}
+/* 三个入口共用同一页头、左栏和内容起点。只有对话需要限制整页高度。 */
+:global(.app-body:has(main.planning)) {
+  --rail-width: clamp(152px, 12vw, 180px);
+}
+main.planning {
+  padding: 0 clamp(14px, 1.6vw, 24px) 16px;
+  gap: 12px;
+}
+.planning-header {
+  flex: none;
+  white-space: nowrap;
+}
+.planning-header > div {
+  gap: 16px;
+}
+.planning-header h1 {
+  font-size: 23px;
+}
+.planning-header .tabs {
+  border: 0;
+}
+.planning-header .tabs button {
+  min-width: 4em;
+  padding: 6px 0 9px;
+}
+:global(#app:has(.chat-page)) {
+  height: 100dvh;
+}
+:global(.app-body:has(.chat-page)) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+:global(.view:has(.chat-page)) {
+  min-height: 0;
+}
+main.chat-page {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.chat-page .discussion-host {
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 820px) {
+  :global(#app:has(main.planning) > .top) {
+    min-height: 56px;
+    padding-block: 8px;
+  }
+  :global(.app-body:has(main.planning) .rail nav[aria-label='书架栏目']) {
+    display: none;
+  }
+  :global(.app-body:has(main.planning) .rail) {
+    padding-bottom: 0;
+  }
+  main.planning {
+    gap: 6px;
+    padding: 0 8px 8px;
+  }
+  .planning-header {
+    flex-direction: column;
+    gap: 0;
+    padding: 0 8px;
+  }
+  .planning-header > div {
+    align-self: stretch;
+    gap: 12px;
+  }
+  .planning-header h1 {
+    font-size: 18px;
+  }
+  .planning-header > div > button {
+    margin-left: auto;
+  }
+  .planning-header .tabs button {
+    padding: 2px 0 7px;
   }
 }
 </style>

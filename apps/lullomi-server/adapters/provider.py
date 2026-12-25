@@ -15,6 +15,8 @@ from django.conf import settings
 
 from common.db import Problem, require
 
+from .live import model_stream
+
 
 class ModelOutcomeUnknown(OSError):
     """模型可能已收到请求，不能自动改用备用模型。"""
@@ -704,12 +706,9 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
     response_done = False
     finish = None
     heartbeat = time.monotonic()
-    with (
-        httpx.Client(trust_env=False, follow_redirects=False, timeout=60) as client,
-        client.stream(
-            "POST", url, headers=headers, json=body, extensions={"sni_hostname": host}
-        ) as resp,
-    ):
+    poll = getattr(delta, "poll", None)
+    emit_piece = not interactive or poll is not None
+    with model_stream(url, headers, body, host, poll) as resp:
         if resp.status_code != 200:
             _error_usage(protocol, usage, resp)
             if resp.status_code in (400, 401, 403, 404, 405, 413, 415, 422, 429):
@@ -830,7 +829,9 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                 candidate = result.get("candidates", [{}])[0]
                 finish = candidate.get("finishReason")
                 parts_wire = candidate.get("content", {}).get("parts", [])
-                out = "".join(item.get("text", "") for item in parts_wire)
+                out = "".join(
+                    item.get("text", "") for item in parts_wire if not item.get("thought")
+                )
                 calls = [
                     {
                         "id": item["functionCall"].get("id", f"google_call_{index}"),
@@ -843,7 +844,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                         },
                     }
                     for index, item in enumerate(parts_wire)
-                    if item.get("functionCall")
+                    if item.get("functionCall") and not item.get("thought")
                 ]
             if calls:
                 return _finish_tool_batch(interactive, calls, usage)
@@ -881,7 +882,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                     piece = chunk.get("content") or ""
                     if piece:
                         parts.append(piece)
-                        if not interactive:
+                        if emit_piece:
                             delta(piece)
                     if choice.get("finish_reason"):
                         finish = choice["finish_reason"]
@@ -893,7 +894,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                 if kind == "response.output_text.delta":
                     piece = event.get("delta", "")
                     parts.append(piece)
-                    if not interactive:
+                    if emit_piece:
                         delta(piece)
                 elif kind == "response.function_call_arguments.delta":
                     call = _response_delta_call(pending, event)
@@ -932,7 +933,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                     if block_delta.get("type") == "text_delta":
                         piece = block_delta.get("text", "")
                         parts.append(piece)
-                        if not interactive:
+                        if emit_piece:
                             delta(piece)
                     elif block_delta.get("type") == "input_json_delta":
                         require(index in pending_anthropic, 502, "invalid_tool_call")
@@ -970,7 +971,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                     require(isinstance(piece, str), 502, "invalid_response")
                     if piece:
                         parts.append(piece)
-                        if not interactive:
+                        if emit_piece:
                             delta(piece)
                 elif kind == "text_end":
                     require(pi_blocks.get(index) == "text", 502, "invalid_tool_call")
@@ -1042,7 +1043,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                         )
                         if piece:
                             parts.append(piece)
-                            if not interactive:
+                            if emit_piece:
                                 delta(piece)
                     elif step.get("type") == "function_call":
                         require(interactive, 502, "unexpected_tool_call")
@@ -1059,7 +1060,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                         require(isinstance(piece, str), 502, "invalid_response")
                         if piece:
                             parts.append(piece)
-                            if not interactive:
+                            if emit_piece:
                                 delta(piece)
                     elif delta_type in ("arguments", "arguments_delta"):
                         require(interactive, 502, "unexpected_tool_call")
@@ -1125,10 +1126,12 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                     for part_index, item in enumerate(
                         candidate.get("content", {}).get("parts", [])
                     ):
+                        if item.get("thought"):
+                            continue
                         piece = item.get("text") or ""
                         if piece:
                             parts.append(piece)
-                            if not interactive:
+                            if emit_piece:
                                 delta(piece)
                         function_call = item.get("functionCall")
                         if function_call:
@@ -1212,7 +1215,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
             return ToolBatch([pending[index] for index in sorted(pending)]), usage
         require(finish in (None, "stop"), 502, "incomplete_response")
     text = "".join(parts)
-    if interactive and text:
+    if not emit_piece and text:
         delta(text)
     return text, usage
 

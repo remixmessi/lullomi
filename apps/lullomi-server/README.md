@@ -50,7 +50,7 @@ uv run --locked python -m uvicorn config.asgi:application --host 127.0.0.1 --por
 | LULLOMI_PRIVATE_ENDPOINTS | 部署者批准的完整内网模型地址列表，逗号分隔，不含尾斜杠。默认不开放内网地址 |
 | EMAIL_HOST / EMAIL_PORT / EMAIL_HOST_USER / EMAIL_HOST_PASSWORD / DEFAULT_FROM_EMAIL | 可选 SMTP，STARTTLS，默认端口 587。站点邮箱验证与邮件找回独立配置 |
 
-空库初始迁移创建 99 张业务表、不可登录的服务账号和站点策略。0002 增加认证限流表，0003 补齐审计和任务轮转索引，共 100 张表。已有站点先查[升级说明](../../deploy/README.md#用脚本更新已有站点)，手动执行过 05 的库不要重复应用相同 DDL。默认公开注册，邮箱验证关闭。建好作者后，以其本人 `GET /api/v1/me` 返回的 UUID 执行 `uv run --locked python manage.py grant_admin UUID`。管理员不自动获得稿件读取权。禁止在该库重复执行设计建表 SQL。
+空库初始迁移创建 99 张业务表、不可登录的服务账号和站点策略。0002 增加认证限流表，0003 补齐审计和任务轮转索引，共 100 张表。0004 增加智能体主表，0005 为建书前个人策划更新任务归属约束，仍为 101 张表。新书每轮经 `/me/book-discussions` 提交给独立 Worker，末轮确认才建书。已有站点先查[升级说明](../../deploy/README.md#用脚本更新已有站点)，核对曾手动执行的变更，避免重复应用相同 DDL。默认公开注册，邮箱验证关闭。建好作者后，以其本人 `GET /api/v1/me` 返回的 UUID 执行 `uv run --locked python manage.py grant_admin UUID`。管理员不自动获得稿件读取权。禁止在该库重复执行设计建表 SQL。
 
 API 的 `X-Frame-Options` 为 `DENY`。关闭 Uvicorn 原始访问日志，使用 `lullomi.http` 记录请求 ID、方法、操作名、HTTP 状态、响应生成耗时与错误类别。用 `X-Request-ID` 关联脱敏的 Django 请求和数据库错误。SSE 耗时截至响应建立。日志不记录请求路径、查询参数、SQL、异常正文或认证信息。
 
@@ -114,7 +114,7 @@ diff -u ../../doc/api/openapi-v1.json "$contract_file"
 )
 ~~~
 
-核对并发保存、四条写作路径、确认与 SSE 重连的断言。v1 设计库约束检查应返回 `checked_tables=99`，应用 0003 的库应返回 `100`。约束脚本只回滚自己的验证数据，测试库和附件目录仍保留，按本次实际名称核对后清理。不要在迁移库执行设计建表 SQL。
+核对并发保存、四条写作路径、确认与 SSE 重连的断言。v1 设计库约束检查应返回 `checked_tables=99`，应用 0003 的库应返回 `100`，0004 和 0005 均应返回 `101`。约束脚本只回滚自己的验证数据，测试库和附件目录仍保留，按本次实际名称核对后清理。不要在迁移库执行设计建表 SQL。
 
 另在同一专用测试服务器执行 `PGDATABASE=smoke_lullomi uv run --locked python -m tests.recovery_smoke`。需要 createdb、dropdb、pg_dump 和 pg_restore。[恢复脚本](tests/recovery_smoke.py)另建并回收两个随机库，验证每日备份、损坏和覆盖拒绝、恢复后登录保存与队列状态。整站容器恢复另按[部署说明](../../deploy/README.md)实测。
 

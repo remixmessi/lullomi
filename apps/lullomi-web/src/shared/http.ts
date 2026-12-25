@@ -9,7 +9,7 @@ export const project=(book:Book)=>'/projects/'+book.id
 export const branch=(book:Book)=>project(book)+'/branches/'+book.main_branch_id
 export const chapter=(book:Book,id:string)=>branch(book)+'/chapters/'+id
 export class Problem extends Error{constructor(public status:number,public code:string,message:string){super(message)}}
-const labels:Record<string,string>={invalid_timezone:'无法识别时区，请从建议列表选择。',target_changed:'地址版本已变化，请重新读取并核对地址。',endpoint_forbidden:'此地址尚未获得站点核准，请联系部署者。',invalid_endpoint:'模型地址不可用。请检查 HTTPS 地址或由部署者核准的内网地址。',authorization_required:'请先在模型管理中核对并授权当前地址。',model_key_missing:'站点尚未配置模型主密钥，请联系部署者。',missing_mail_config:'请先在部署环境配置发信服务。',mail_unavailable:'发信服务暂时无法连接，已保留原设置。',backup_not_configured:'请部署者先配置站点备份目录。',binding_required:'请先绑定所需的个人资源。',invalid_archive:'无法读取压缩包，请核对文件格式。',version_conflict:'记录已更新，请保留输入并重新核对。',not_final:'定稿已变更，请重新核对正文。',already_released:'本章已经登记过其他发布版本。',queue_changed:'目录或发布顺序已变化，请重新读取队列。',stale_preview:'范围、正文或模型已变化，请重新预览。',stale_review:'稿件已换版，请重新审稿',asset_revoked:'资料授权已撤销，请刷新本章资料后重新预览',stale_context:'本章资料已变化，请重新预览',directory_changed:'目录或正文有变化，本次操作已暂停。请重新预览。',locked:'所选内容已锁定，请检查锁定范围',missing_evidence:'缺少有效的定稿证据，请重新核对原文',stale_revision:'原文已换版，请刷新后再操作',stale_question:'定稿或目录已变化，请重新提问',invalid_credentials:'用户名、邮箱或密码有误',verification_required:'请先完成邮箱验证',invite_required:'请检查邀请码是否有效',external_forbidden:'尚未授权作品外发，请先检查模型与作品设置',conflict:'记录已存在，请检查名称或邮箱',stale_candidate:'候选依据已变化，请重新预览',invalid_preview:'目录已变化，请重新预览',session_expired:'登录已过期，请用原账号重新登录',invalid_encoding:'请将文件另存为 UTF-8 再导入',csrf_failed:'会话已变化，请刷新并重新登录'}
+const labels:Record<string,string>={invalid_timezone:'无法识别时区，请从建议列表选择。',target_changed:'地址版本已变化，请重新读取并核对地址。',endpoint_forbidden:'此地址尚未获得站点核准，请联系部署者。',invalid_endpoint:'模型地址不可用。请检查 HTTPS 地址或由部署者核准的内网地址。',authorization_required:'请先在模型管理中核对并授权当前地址。',model_key_missing:'站点尚未配置模型主密钥，请联系部署者。',missing_mail_config:'请先在部署环境配置发信服务。',mail_unavailable:'发信服务暂时无法连接，已保留原设置。',backup_not_configured:'请部署者先配置站点备份目录。',binding_required:'请先绑定所需的个人资源。',invalid_archive:'无法读取压缩包，请核对文件格式。',version_conflict:'记录已更新，请保留输入并重新核对。',not_final:'定稿已变更，请重新核对正文。',already_released:'本章已经登记过其他发布版本。',queue_changed:'目录或发布顺序已变化，请重新读取队列。',stale_preview:'范围、正文或模型已变化，请重新预览。',stale_review:'稿件已换版，请重新审稿',asset_revoked:'资料授权已撤销，请刷新本章资料后重新预览',stale_context:'本章资料已变化，请重新预览',directory_changed:'目录或正文有变化，本次操作已暂停。请重新预览。',locked:'所选内容已锁定，请检查锁定范围',missing_evidence:'缺少有效的定稿证据，请重新核对原文',stale_revision:'原文已换版，请刷新后再操作',stale_question:'定稿或目录已变化，请重新提问',invalid_credentials:'用户名、邮箱或密码有误',verification_required:'请先完成邮箱验证',invite_required:'请检查邀请码是否有效',external_forbidden:'尚未授权作品外发，请先检查模型与作品设置',stale_candidate:'候选依据已变化，请重新预览',invalid_preview:'目录已变化，请重新预览',session_expired:'登录已过期，请用原账号重新登录',invalid_encoding:'请将文件另存为 UTF-8 再导入',csrf_failed:'会话已变化，请刷新并重新登录'}
 let csrf=''
 export function credentials(token=''){csrf=token}
 export async function api<T>(path:string,method='GET',body?:unknown,etag?:string,key=crypto.randomUUID() as string,signal?:AbortSignal):Promise<T>{
@@ -20,7 +20,11 @@ if(method!=='GET'){
  if(body!==undefined && !(body instanceof FormData))headers.set('Content-Type','application/json')
 }
 const response=await fetch(prefix+path,{method,headers,signal,cache:'no-store',credentials:'same-origin',body:body instanceof FormData?body:JSON.stringify(body)})
-if(!response.ok){const error=await response.json().catch(()=>({}));if(error.code==='csrf_failed')csrf='';if(response.status===401 && !path.startsWith('/auth/')&&path!=='/me')window.dispatchEvent(new Event('expired'));throw new Problem(response.status,error.code,labels[error.code]||error.message||'服务暂时不可用，请稍后重试')}
+if(!response.ok){const error=await response.json().catch(()=>({}));if(error.code==='csrf_failed')csrf='';if(response.status===401 && !path.startsWith('/auth/')&&path!=='/me')window.dispatchEvent(new Event('expired'));
+ const registrationConflict=path==='/auth/register' && error.code==='conflict'
+ const detail=registrationConflict?'记录已存在，请检查名称或邮箱':labels[error.code]||error.message
+ throw new Problem(response.status,error.code,detail||'服务暂时不可用，请稍后重试')
+}
 return response.json()
 }
 export async function list<T>(path:string){const rows:T[]=[];let cursor:number|null=0;do{const page:{items:T[],next_cursor:number|null}=await api(path+(path.includes('?')?'&':'?')+'cursor='+cursor);rows.push(...page.items);cursor=page.next_cursor}while(cursor!=null);return rows}

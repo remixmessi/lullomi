@@ -2,7 +2,7 @@
 
 [设计目录](./README.md) · REST 与 SSE 契约及实现说明 · [数据库详细设计](./03-数据库详细设计.md) · [后端交付要求](./14-后端交付与验收清单.md)
 
-当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。228 条路径、279 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
+当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。235 条路径、288 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
 
 ## Web 联调契约
 
@@ -53,6 +53,33 @@
 | 创作统计 | GET P/statistics 使用个人 timezone，默认 UTC。可传 from_date、to_date，或 days 为 1～31，配可选 to_date 返回含结束日、空日补零的 daily。范围只过滤字数增量和模型用量。today_delta、today_net、week_net、month_net 固定按当前日历计算，周一为一周起点。draft_chapters、review_chapters、inventory_words 分列草稿、当前版本待审候选章和未发布定稿字数。PUT P/goals 使用 period、metric、target，日、周、月和完本字数目标分别为 daily、weekly、monthly、total，target 留 null 清除 |
 | 迁移 | POST /me/exports 的 include_books 与 include_library 默认为 true，include_study_source 默认 false。新包 v3，兼容 v2。整书导出用 POST P/exports 且 format 为 backup。上传预览使用 multipart 的 file，提交带 Idempotency-Key。恢复同名作品时新增独立副本，模型与文风需重新确认 |
 
+### 新书连续策划与确认建书
+
+下表 D 为 `/api/v1/me/book-discussions`，R 为 `D/{task_id}`，仅当前作者可访问。所有 POST 均校验会话和 CSRF。除只读预览外，写入还要求 `Idempotency-Key`。同键同参返回原回执，同键改参返回 409。仅在作者主动核对时重用原键。依赖 [0005 任务归属变更](./03-数据库详细设计.md#5-作品拆书与个人策划任务的归属约束)。发送时若旧任务归属约束阻止写入，返回 `409 discussion_upgrade_required`，`retryable=false`。本轮未入队、未调用模型、未占用幂等键。保留问题，[升级数据库](../README.md#已有库增量升级)后由作者主动重发。其他冲突不使用此错误码。
+
+| 操作 | 输入与结果 |
+| --- | --- |
+| `POST D/context/preview` | 同发送结构，仅读取本人数据，不入队、不调用模型。返回 `covered/summary/before_chars/after_chars/limit/context_hash`。可修改 `summary`（最多 4800 字符）再预览，确认时带回相同参数和摘要校验值 |
+| `POST D` | 确认本轮外发。必填 `question`（非空，最多 20000 字符）、`model_profile_id`、`endpoint_version`、`profile_version`。可传 `previous_id`、`draft` 和 `locked`。无需作品、分支、书名或其他作品资料。202 返回 `task_id`，仅登记个人任务 |
+| `GET D` | 本人未建书对话的末轮，按创建时间倒序。`cursor` 默认 0，`limit` 默认 50、范围 1～100。返回 `items` 与 `next_cursor`，列表项含末轮任务 `id`、末轮问题前 80 字符 `question`、状态 `status`、首问前 80 字符 `title` 与末轮开始时间 `created_at`。分支从分支首问起算，旧记录缺少标题时批量查找首个已完成问题 |
+| `GET R` | 返回 `id/status/question`、已完成的 `turns`（问题、回复与 0～3 个备选）、`draft/locked`，以及可空的 `next_id/project_id`。另含代次、快照序号、已显示正文、模型、预算与纪要、排队原因、检索及各次调用用量。已完成轮附 ID 和可选的 follow_up。题干 prompt 长 1～300 字符，options 为 2～6 个去除首尾空白后非空、互异的字符串，每项最多 120 字符。未完成记录 `interrupted` 仅供回看，待发问题 `questions` 不自动发送 |
+| `POST R/queue` | 提交 `expected_version` 和 0～5 条 `questions`，每条 1～20000 字符。返回列表与递增的 `queue_version`。仅末轮可更新，过期返回 409。下一次发送可指定 `queued_index` 和 `queue_version`，送出时才移除选中项，其余随新轮保留 |
+| `POST R/stop` | 传 `expected_generation`。停止排队、运行或暂停的本轮。核对过服务商记录后可结束 `uncertain`。返回 `status/generation`。已取消可重复确认，代次错误或已完成返回 409。无需仍授权外发 |
+| `DELETE R` | 必须带本人会话、CSRF、`Idempotency-Key` 和列表项 `lock_version` 对应的 `If-Match`。仅可删除尚未建书的末轮及其私有连续轮次。排队、运行、暂停或结果不明的末轮会在事务中取消后删除。返回 `removed_ids`。版本过期返回 412，非末轮、已建书或并发状态变化返回 409，跨作者与已删除资源返回 404。同键重放返回原回执；更换幂等键不会重复删除 |
+| `GET R/events` | 本人任务 SSE，支持 `Last-Event-ID`。复用排队、开始、增量、用量与终态事件。断线仅重连读取，收到终态再读取 R 的已校验结果 |
+| `POST R/confirm` | 仅已完成的末轮可确认。沿用 `ProjectIn`，此时才要求非空书名（最多 200 字符），可传题材、简介、语言、封面、正整数 `word_target` 与 `guide`。201 返回 `Book`。一次事务保存作品、主线、作者确认的引导资料、已填的全书大纲、分卷大纲及章节细纲。不会生成正文、事实或作品外发授权 |
+
+手写消息和当前轮的点选回答均由作者直接授权发送。Web 先调用只读范围预览，校验通过后带相同请求、context_hash 与幂等键提交。作者也可选择先查看预览再确认。点选仅将题干和选中回答或选定方向的标题与正文作为 question，不夹带未发送的手写输入，不消费待发项。自由作答时历史回复附带题干。未选项和列表标题不作为额外上下文。客户端不解析模型文字中的命令或链接。无效的结构化选项按无效输出处理，不更新草案。
+
+草案是字段名到字符串的映射，可包含书名、题材、作品简介、创作语言、目标字数和[五步引导的 12 项](../apps/lullomi-web/src/features/books/planning.ts)，每项最多 10000 字符。续聊省略草案则继承上轮内容。锁定项须属于本轮草案，Worker 跳过模型对这些项的改动。建书时仅保存作者提交的核对值，引导资料只取 12 项，非空项拼接后最多 60000 字符。
+删除对话时只回收当前末轮向前连接的会话轮次。被另一个分支或已建作品引用的已完成轮次保留为隐藏历史，可继续用于该分支；最后一个引用消失后才回收。用量记录保留，已删除会话的事件与通知不再可读。
+
+续聊或建书先锁作者再锁末轮。默认 `mode=continue` 接受已完成、已失败、已取消的末轮。`fork` 从本人任一已完成轮分支，保留原后续。`steer` 在同一事务停止排队或运行的末轮并登记重写后的完整问题，失败时原任务不变。并发续聊和建书仅一个成功，过期返回 `409 discussion_changed`，状态不符返回 `409 discussion_pending`。账号禁止外发或地址未授权返回 403，跨账号返回 404，目标换版、外发内容与预览不符或旧回复授权失效返回 409。排队已满返回 429。外部结果不明保留 `uncertain`，不自动重发。
+
+`context_chars` 默认 64000，可选 4096～120000。按序列化请求字符计数，不等于模型 Token 窗口。`compact=true` 手动整理早期问答。自动压缩在接近预算时触发，保留原历史、当前草案和锁定项。即使不带历史也无法容纳时返回 413。选择 `tools=true` 时，最多三轮只读检索、四次模型请求。旧客户端未传工具、压缩和预览校验值时仍可按默认方式连续对话。
+
+读快照后以 `last_seq` 订阅。只将同代 `delta.data.text` 追加到 `partial`。收到 `tool_completed` 重置片段并显示工具、轮次、命中数。收到 `queue_changed`、`usage`、状态或终态事件后重读快照。已完成回复以校验后的 `turns` 为准。旧版原始模型分片不回放。
+
 ### 写作与资源接口补充
 
 以下 B 为 `/projects/{project_id}/branches/{branch_id}`，C 为 `B/chapters/{chapter_id}`，T 为 `B/tasks/{task_id}`。所有路径都在 `/api/v1` 下。下表的任务提交、版本恢复、字段升级、提案组合、候选合并和提案决策均需携带 `Idempotency-Key`。同键改内容或 `If-Match` 返回 409。写请求携带会话 Cookie 和 `X-CSRFToken`。
@@ -64,7 +91,7 @@
 | `POST C/proofreading` | 传 `base_revision_id`，200 返回 `revision_id`、`items` 和 `truncated`。最多 500 个码点范围，检查重复标点、配对符号、行尾空格。无模型、无写入。 |
 | `POST /workflows/presets` | 传 `mode`、`collaboration`，可选标题、作品、规划开关、审核人、检查项和暂停点，200 返回个人流程版本。使用 `workflow_version_id` 另行预览和授权。无效组合 422。关闭审核时预览返回 `disabled`，必经确认依赖缺失时拒绝执行。 |
 | `POST B/outline-proposals` | 提交 title、mode 和 Idempotency-Key。自由提案用 free。引导用 wizard，可传 guide 并留空 body。guide.step 为 0～4，fields 可含 0～20 项，每项的键和值都不能为空，locked 只能引用 fields 中的键。空 fields 表示作者已清空全部引导字段。引导锁定在编辑器内生效，另存待审提案，返回 proposal.guide，不改写已采纳的大纲 |
-| 对话策划 | mode=dialogue 传 body 和 model_profile_id，使用三方案时加 discussion，包含 endpoint_version、profile_version 以及可选的 source 对象（id、lock_version）。返回 task_id。连接变化或来源过期返回 409，跨书拒绝。Worker 复核来源，只发送本轮问题及指定的单份参考正文。一次生成三个标题和正文各不重复的方案，输出格式错误时不写半组提案。省略 discussion 沿用单提案模式 |
+| 已有作品对话策划 | mode=dialogue 传 body 和 model_profile_id，使用三方案时加 discussion，包含 endpoint_version、profile_version 以及可选的 source 对象（id、lock_version）。返回 task_id。连接变化或来源过期返回 409，跨书拒绝。Worker 复核来源，只发送本轮问题及指定的单份参考正文。一次生成三个标题和正文各不重复的方案，输出格式错误时不写半组提案。省略 discussion 沿用单提案模式 |
 | `POST B/outline-proposals/compose` | 传 `title` 和 1～30 个有序 `parts`。每项带 `item_id`、`lock_version`、唯一 `label`，可选 `start`、`end`、`locked`。可组合自由、向导、对话提案，来源锁向下保留。返回 200 与待审方案，不请求模型。旧来源变更返回 409 |
 | `POST B/outline-proposals/{item_id}/regenerate` | 传当前组合的 `lock_version`、`labels`、`instruction`、`model_profile_id`。仅发送指定片段和锁定约束。返回 202 与 `task_id`。重做结果保留未选片段，另存待审方案。未知标签 422，锁定或过期 409。普通对话、滚动细纲和二次组合在采纳时复核授权。历史 AI 提案缺少来源任务时只供回看 |
 | `POST /workflows/{version_id}/simulate` | 传 `node_id` 和 `prior`，键恰好为节点引用的上游 ID。条件或人工确认返回 200 与 `mode=isolated`、`state`、`matched`。多余或缺失输入 422，未重新绑定 409。无需幂等键，无模型调用和业务写入 |
@@ -416,4 +443,4 @@ GET R/report 的每条结论含等长的 evidence_ids 与 evidence_chapters，�
 | 事件续接 | 收到序号 7 后断开，使用 `Last-Event-ID: 7` 续接。另测事件已清理、换账号和撤权 | 仅补发后续事件。若历史已清理，重取任务快照和 `last_seq`。无权查看者不能取得快照、片段或历史事件。续接零新增调用 |
 | 定稿重复提交 | 作者确认同一当前版本两次，另测关闭自动提取 | 只生效一次，自动提取开启时仅一条提取任务，关闭时零条。两种情形均不新建下一章任务 |
 
-SSE 记录任务标识、单调递增序号、代次、事件类型和该类型允许的内容。事件 ID 对应任务内序号。任务与拆书运行各自验证订阅范围。状态快照和事件须能解释暂停、等待确认、失败、外部结果不明和终止。断开订阅不代表作者取消或批准。
+SSE 记录任务标识、单调递增序号、代次、事件类型和该类型允许的内容。事件 ID 对应任务内序号。作品任务、拆书运行和个人策划各自验证订阅范围。状态快照和事件须能解释暂停、等待确认、失败、外部结果不明和终止。断开订阅不代表作者取消或批准。

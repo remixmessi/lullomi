@@ -9,6 +9,45 @@ async function capture(p: Page, name: string) {
     await p.screenshot({ path: process.env.LULLOMI_CAPTURE + '/' + name + '.png', fullPage: true })
 }
 
+test('策划对话没有模型也能预览，另页配置后保留灵感且不建书', async ({ page: p }) => {
+  await start(p)
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.goto('/new')
+  await button(p, 'AI 对话').click()
+  const writes: string[] = []
+  p.on('request', (r) => {
+    if (r.method() !== 'GET' && r.url().includes('/api/v1/projects')) writes.push(r.method())
+  })
+  const question = p.getByLabel('本轮问题')
+  await question.fill('   ')
+  await expect(button(p, '预览')).toBeDisabled()
+  await question.fill('潮水退去后，沙滩上多了一座灯塔。')
+  await expect(button(p, '预览')).toBeEnabled()
+  await expect(button(p, '发送')).toBeDisabled()
+  await button(p, '预览').click()
+  const dialog = p.getByRole('dialog')
+  await expect(dialog).toContainText('沙滩上多了一座灯塔')
+  await expect(button(p, '确认发送')).toBeDisabled()
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await capture(p, 'discussion-no-model')
+  const [setup] = await Promise.all([
+    p.waitForEvent('popup'),
+    dialog.getByRole('link', { name: '配置模型连接' }).click(),
+  ])
+  await setup.getByLabel('显示名称').fill('策划测试')
+  await setup.getByLabel('服务地址').fill('http://127.0.0.1:18646/v1')
+  await setup.getByLabel('模型名称').fill('local')
+  await button(setup, '保存连接').click()
+  await expect(button(setup, '测试连接')).toBeVisible()
+  await setup.close()
+  await dialog.getByRole('button', { name: '刷新模型' }).click()
+  await expect(dialog).toContainText('127.0.0.1:18646')
+  await expect(button(p, '确认发送')).toBeEnabled()
+  await button(p, '关闭').click()
+  await expect(question).toHaveValue('潮水退去后，沙滩上多了一座灯塔。')
+  expect(writes).toEqual([])
+})
+
 test('引导策划跨入口保留，跳步、锁定、保存退出，再从同书直接开写', async ({ page: p }) => {
   await start(p)
   await p.getByRole('link', { name: /灵感策划/ }).click()
@@ -167,4 +206,35 @@ test('无模型建书预览私人封面，作品设置跨端保存状态、语�
   await p.reload()
   await expect(p.getByLabel('简介', { exact: true })).toHaveValue('')
   await expect(p.locator('.cover img')).toHaveCount(0)
+})
+
+test('三个创作入口的标题、返回链接与标签对齐，切换后保留表单', async ({ page: p }) => {
+  await start(p)
+  await p.goto('/new')
+  await p.getByLabel('书名', { exact: true }).fill('一座海岛')
+  for (const [width, height] of [[1440, 960], [390, 844], [320, 640]]) {
+    await p.setViewportSize({ width, height })
+    const positions = []
+    for (const mode of ['自由创作', '引导策划', 'AI 对话']) {
+      await button(p, mode).click()
+      await expect(button(p, mode)).toHaveAttribute('aria-pressed', 'true')
+      const heading = p.getByRole('heading', { name: '新建作品' })
+      const back = p.getByRole('link', { name: '返回书架', exact: true })
+      const tabs = p.getByRole('navigation', { name: '创作入口' })
+      for (const el of [heading, back, tabs]) await expect(el).toBeInViewport({ ratio: 1 })
+      const position = async (el: typeof tabs) => el.evaluate((node) => {
+        const { x, y, height } = node.getBoundingClientRect()
+        return [x, y, height, getComputedStyle(node).fontSize]
+      })
+      positions.push(await Promise.all([position(heading), position(back), position(tabs)]))
+      if (width === 1440) expect((await tabs.boundingBox())!.x).toBeGreaterThan(900)
+      if (mode !== 'AI 对话') await expect(button(p, '保存并退出')).toBeEnabled()
+      else await expect(button(p, '保存并退出')).toHaveCount(0)
+      await capture(p, 'header-' + width + '-' + mode)
+    }
+    expect(positions[1]).toEqual(positions[0])
+    expect(positions[2]).toEqual(positions[0])
+    await button(p, '自由创作').click()
+    await expect(p.getByLabel('书名', { exact: true })).toHaveValue('一座海岛')
+  }
 })

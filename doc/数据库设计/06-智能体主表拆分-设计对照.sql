@@ -1,7 +1,7 @@
 -- 适用版本：当前 PostgreSQL schema v1，Django domains 迁移 0003 已应用。
 -- 前置条件：暂停应用与 Worker 写入；备份数据库；确认服务身份 UUID 存在且与运行环境一致。
--- 正式升级由 Django migration 0004_agent_definition 执行。本文件用于独立迁移库对照，不与 Django migration 重复执行。
--- 执行：psql -X -v ON_ERROR_STOP=1 -1 -f doc/数据库设计/06-智能体主表拆分-执行.sql
+-- 正式升级由 Django migration 0004_agent_definition 执行。本文件仅用于独立设计库对照，不与 Django migration 重复执行。
+-- 执行：psql -X -v ON_ERROR_STOP=1 -1 -f doc/数据库设计/06-智能体主表拆分-设计对照.sql
 -- 检查：确认 agent_definition 行数等于 agent_version 的不同 definition_id 数，且 current_version_id 指向本定义的最高版本。
 -- 事务：由 psql -1 包裹单一事务；遇错整笔回滚。重复执行不幂等，执行前须确认表尚未创建。
 -- 回退：暂停写入后执行 Django migration 0004 的反向 SQL，归档状态还原为 author_preference，版本可用性按主表当前状态回写。
