@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ChartNoAxesColumn, PenLine, Plug, Plus, ShieldCheck, Trash2 } from '@lucide/vue'
-import { api, useAction, type S } from '../../shared/http'
+import { api, message, modelTitle, useAction, type S } from '../../shared/http'
+import Modal from '../../shared/Modal.vue'
+import ModelOptions from './ModelOptions.vue'
+import { changed, newSettings, settingsError } from './modelSettings'
 const props = defineProps<{ row: S['ConnectionInfo']; refresh: () => Promise<void> }>()
 const emit = defineEmits<{ change: []; busy: [value: boolean] }>()
 const protocolOptions = [
@@ -30,10 +33,50 @@ const editing = ref(false),
   currency = ref('')
 const authorized = computed(() => props.row.endpoint_version === props.row.authorized_version)
 const path = '/connections/' + props.row.id
+const adding = ref(newSettings())
+const selected = ref<S['ModelProfileInfo']>()
+const draft = ref(newSettings())
+const saving = useAction()
+const testId = ref(props.row.profiles[0]?.id ?? '')
+let attempt: { body: string; key: string } | undefined
+let addAttempt: { body: string; key: string } | undefined
+function openSettings(profile: S['ModelProfileInfo']) {
+  attempt = undefined
+  saving.error.value = ''
+  selected.value = profile
+  draft.value = newSettings(profile.settings)
+}
+function canClose() {
+  return !saving.busy.value && (!changed(draft.value, selected.value?.settings) || confirm('模型配置有未保存的修改，确定放弃吗？'))
+}
+function closeSettings() {
+  if (canClose()) selected.value = undefined
+}
+function saveSettings() {
+  const model = selected.value
+  if (!model || settingsError(draft.value, props.row.protocol)) return
+  saving.run(async () => {
+    emit('busy', true)
+    emit('change')
+    try {
+      const payload = { lock_version: model.lock_version, settings: draft.value }
+      const body = JSON.stringify(payload)
+      if (attempt?.body !== body) attempt = { body, key: crypto.randomUUID() }
+      await api(path + '/profiles/' + model.id, 'PATCH', payload, undefined, attempt.key)
+      await props.refresh()
+      testId.value = model.id
+      selected.value = undefined
+      notice.value = '模型配置已保存'
+    } finally {
+      emit('busy', false)
+    }
+  })
+}
 function allowLeave() {
+  if (modelBusy.value || busy.value || (selected.value && !canClose())) return false
   const dirty = editing.value
     ? endpoint.value !== props.row.endpoint || protocol.value !== props.row.protocol || secret.value
-    : modelName.value || inputPrice.value || outputPrice.value || currency.value
+    : modelName.value || changed(adding.value) || inputPrice.value || outputPrice.value || currency.value
   return !dirty || confirm('模型连接有未保存的修改，确定离开吗？')
 }
 defineExpose({ allowLeave })
@@ -44,8 +87,10 @@ function edit(value: boolean) {
   notice.value = error.value = ''
   secret.value = ''
   models.value = []
+  addAttempt = undefined
   selectedModel.value = ''
   modelName.value = ''
+  adding.value = newSettings()
   pricing.value = false
   inputPrice.value = outputPrice.value = currency.value = ''
   endpoint.value = props.row.endpoint
@@ -74,7 +119,7 @@ function perform(action: 'test' | 'authorize' | 'update' | 'remove') {
           endpoint: props.row.endpoint,
           endpoint_version: props.row.endpoint_version,
         })
-      } else await api(path + '/test', 'POST')
+      } else await api(path + '/test?profile_id=' + testId.value, 'POST')
       await props.refresh()
       if (action === 'test') notice.value = '模型连接测试通过'
       if (action === 'authorize') notice.value = '地址已授权，请测试连接。'
@@ -85,7 +130,7 @@ function perform(action: 'test' | 'authorize' | 'update' | 'remove') {
 }
 async function fetchModels() {
   modelBusy.value = true
-  notice.value = ''
+  notice.value = '正在读取模型目录…'
   try {
     const result = await api<{ items: { id: string; name: string }[] }>(path + '/models')
     models.value = result.items
@@ -103,8 +148,12 @@ function chooseModel() {
   modelName.value = selectedModel.value
 }
 async function addModel() {
-  if (!modelName.value.trim()) return
+  if (busy.value || modelBusy.value || !authorized.value) return
+  if (!modelName.value.trim() || settingsError(adding.value, props.row.protocol)) return
   modelBusy.value = true
+  emit('busy', true)
+  emit('change')
+  notice.value = '正在添加模型…'
   try {
     const prices = pricing.value
       ? {
@@ -113,20 +162,32 @@ async function addModel() {
           currency: currency.value.toUpperCase(),
         }
       : {}
-    const result = await api<{ existing: boolean }>(path + '/profiles', 'POST', {
+    const payload = {
       model_name: modelName.value.trim(),
+      settings: adding.value,
       ...prices,
-    })
-    notice.value = result.existing ? '此模型已添加' : '模型已添加到个人配置'
+    }
+    const body = JSON.stringify(payload)
+    if (addAttempt?.body !== body) addAttempt = { body, key: crypto.randomUUID() }
+    const result = await api<S['ModelProfileCreated']>(
+      path + '/profiles', 'POST', payload, undefined, addAttempt.key,
+    )
+    await props.refresh()
+    addAttempt = undefined
+    notice.value = result.existing
+      ? '此模型已添加。请从上方的模型配置修改，原配置已保留。'
+      : '模型已添加到个人配置'
+    testId.value = result.id
+    adding.value = newSettings()
     modelName.value = ''
     selectedModel.value = ''
     pricing.value = false
     inputPrice.value = outputPrice.value = currency.value = ''
-    await props.refresh()
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : '添加模型失败'
+    notice.value = message(e)
   } finally {
     modelBusy.value = false
+    emit('busy', false)
   }
 }
 </script>
@@ -154,6 +215,7 @@ async function addModel() {
       /></label>
       <p class="panel">
         保存后原密钥立即移除，连接暂停调用。核对地址并重新授权后才可使用。即使地址不变，也请按需重新填写密钥。
+        <span v-if="protocol !== row.protocol">切换协议会清除不兼容的模型选项，请在授权前核对。</span>
       </p>
       <div class="row wrap between">
         <button type="button" :disabled="busy" @click="edit(false)">取消</button
@@ -176,8 +238,19 @@ async function addModel() {
       </div>
       <section v-for="model in row.profiles" :key="model.id" class="stack rule">
         <div class="row wrap between">
-          <b>模型名称</b>
-          <p>{{ model.model_name }}</p>
+          <div class="model-id">
+            <strong>{{ model.settings.alias || model.model_name }}</strong>
+            <p v-if="model.settings.alias">{{ model.model_name }}</p>
+          </div>
+          <button type="button" class="outline tiny" :disabled="!authorized || busy || modelBusy" @click="openSettings(model)"><PenLine />模型配置</button>
+        </div>
+        <div class="row wrap summary">
+          <span v-if="model.settings.context_window">上下文 {{ model.settings.context_window.toLocaleString() }}</span>
+          <span v-if="model.settings.max_tokens">最大输出 {{ model.settings.max_tokens.toLocaleString() }}</span>
+          <span v-if="model.settings.default_thinking_level">思考 {{ model.settings.default_thinking_level === 'omit' ? '不指定' : model.settings.default_thinking_level }}</span>
+          <span v-if="model.settings.supports_images">图片</span><span v-if="model.settings.supports_documents">PDF</span>
+          <span v-if="model.settings.available_for_subagents">可调度</span><span v-if="model.settings.native_web_search">联网搜索</span>
+          <span v-if="model.settings.fast_mode">Fast</span><span v-if="model.settings.allow_empty_thinking_signature">无签名回放</span>
         </div>
         <div class="row wrap between">
           <b>费用统计</b><RouterLink to="/usage"><ChartNoAxesColumn />用量与费用</RouterLink>
@@ -189,33 +262,36 @@ async function addModel() {
         <p v-else>未提供完整单价，仍会记录调用和服务商返回的费用。</p>
       </section>
       <p v-if="authorized" class="panel row"><ShieldCheck />连接测试只发送示例文字，不包含书稿。</p>
-      <section class="panel stack">
-        <h3>添加模型</h3>
-        <p>先拉取服务商目录并选定模型，再添加到个人配置。没有目录接口时可以手动填写模型名称。</p>
-        <div class="row wrap">
-          <button type="button" class="outline" :disabled="busy || modelBusy || !authorized || !row.secret_configured" @click="fetchModels">
-            {{ modelBusy ? '正在读取…' : '拉取可添加的模型' }}
-          </button>
-          <template v-if="models.length">
-            <select v-model="selectedModel" aria-label="选择拉取到的模型" @change="chooseModel">
-              <option value="">从目录选择模型</option>
-              <option v-for="item in models" :key="item.id" :value="item.id">{{ item.name }} · {{ item.id }}</option>
-            </select>
-          </template>
-        </div>
-        <label>模型名称<input v-model.trim="modelName" maxlength="200" required placeholder="选择目录模型或手动填写" /></label>
-        <div class="row wrap between"><h3>费用统计</h3><button type="button" :aria-expanded="pricing" @click="pricing=!pricing"><Plus v-if="!pricing"/>{{pricing?'不填单价':'选填单价'}}</button></div>
-        <p>服务商返回的金额优先。价格未知时仍可调用。</p>
-        <div v-if="pricing" class="stack">
-          <small>每百万 Token 计价，支持 10 位小数。</small>
-          <div class="grid">
-            <label>输入单价<input inputmode="decimal" pattern="[0-9]{1,14}([.][0-9]{1,10})?" v-model.trim="inputPrice" required /></label>
-            <label>输出单价<input inputmode="decimal" pattern="[0-9]{1,14}([.][0-9]{1,10})?" v-model.trim="outputPrice" required /></label>
+      <form class="panel" @submit.prevent="addModel">
+        <fieldset class="stack" :disabled="busy || modelBusy">
+          <h3>添加模型</h3>
+          <p>从服务商目录选择模型，或手动填写自定义模型 ID。</p>
+          <div class="row wrap">
+            <button type="button" class="outline" :disabled="!authorized || !row.secret_configured" @click="fetchModels">
+              拉取可添加的模型
+            </button>
+            <template v-if="models.length">
+              <select v-model="selectedModel" aria-label="选择拉取到的模型" @change="chooseModel">
+                <option value="">从目录选择模型</option>
+                <option v-for="item in models" :key="item.id" :value="item.id">{{ item.name }} · {{ item.id }}</option>
+              </select>
+            </template>
           </div>
-          <label>币种<input v-model.trim="currency" required maxlength="3" pattern="[A-Za-z]{3}" placeholder="CNY 或 USD" /></label>
-        </div>
-        <button type="button" class="primary" :disabled="modelBusy || !authorized || !modelName.trim()" @click="addModel">添加到个人配置</button>
-      </section>
+          <label>模型名称<input v-model.trim="modelName" maxlength="200" required placeholder="选择目录模型或手动填写" /></label>
+          <ModelOptions v-if="modelName || changed(adding)" v-model="adding" :protocol="row.protocol" />
+          <div class="row wrap between"><h3>费用统计</h3><button type="button" :aria-expanded="pricing" @click="pricing=!pricing"><Plus v-if="!pricing"/>{{pricing?'不填单价':'选填单价'}}</button></div>
+          <p>服务商返回的金额优先。价格未知时仍可调用。</p>
+          <div v-if="pricing" class="stack">
+            <small>每百万 Token 计价，支持 10 位小数。</small>
+            <div class="grid">
+              <label>输入单价<input inputmode="decimal" pattern="[0-9]{1,14}([.][0-9]{1,10})?" v-model.trim="inputPrice" required /></label>
+              <label>输出单价<input inputmode="decimal" pattern="[0-9]{1,14}([.][0-9]{1,10})?" v-model.trim="outputPrice" required /></label>
+            </div>
+            <label>币种<input v-model.trim="currency" required maxlength="3" pattern="[A-Za-z]{3}" placeholder="CNY 或 USD" /></label>
+          </div>
+          <button class="primary" :disabled="!authorized || !modelName.trim() || !!settingsError(adding, row.protocol)">添加到个人配置</button>
+        </fieldset>
+      </form>
       <div v-if="!authorized" class="panel stack">
         <h3>核对模型服务地址</h3>
         <p>调用已暂停。请核对上方地址和模型。内网地址须由部署者核准，作品外发仍需单独授权。</p>
@@ -223,10 +299,13 @@ async function addModel() {
           确认授权此地址
         </button>
       </div>
+      <label v-if="row.profiles.length > 1">测试模型<select v-model="testId" :disabled="busy || !authorized">
+        <option v-for="m in row.profiles" :key="m.id" :value="m.id">{{ modelTitle(m) }}</option>
+      </select></label>
       <div class="row between wrap">
-        <button type="button" class="danger" :disabled="busy" @click="perform('remove')">
+          <button type="button" class="danger" :disabled="busy || modelBusy" @click="perform('remove')">
           <Trash2 />删除连接</button
-        ><button type="button" :disabled="busy || !authorized" class="outline" @click="perform('test')">
+        ><button type="button" :disabled="busy || modelBusy || !authorized || !testId" class="outline" @click="perform('test')">
           <Plug />测试连接
         </button>
       </div>
@@ -234,9 +313,25 @@ async function addModel() {
     <p class="error" role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-if="notice">{{ notice }}</p>
     <slot />
+    <Modal v-if="selected" :title="'模型配置 · ' + selected.model_name" wide @close="closeSettings">
+      <form class="stack" @submit.prevent="saveSettings">
+        <fieldset :disabled="saving.busy.value"><ModelOptions v-model="draft" :protocol="row.protocol" /></fieldset>
+        <p v-if="saving.error.value" role="alert" class="error">{{ saving.error.value }}</p>
+        <div class="row between">
+          <button type="button" :disabled="saving.busy.value" @click="closeSettings">取消</button>
+          <button class="primary" :disabled="saving.busy.value || !!settingsError(draft,row.protocol)">保存配置</button>
+        </div>
+      </form>
+    </Modal>
   </article>
 </template>
 <style scoped>
+fieldset { margin:0; padding:0; border:0; min-width:0 }
+.model-id { min-width:0; font-size:16px }
+.model-id p,.summary { font-size:13px }
+.summary { gap:6px; color:var(--ink) }
+.summary:empty { display:none }
+.summary span { border-radius:10px; background:var(--soft); padding:3px 9px }
 .address {
   background: var(--paper);
   padding: 12px 16px;

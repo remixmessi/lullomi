@@ -59,7 +59,8 @@ def test_failed_call_metering(monkeypatch, settings, protocol, outcome):
     )
     node = Obj(id=uuid4(), task_id=task.id, generation=1)
     monkeypatch.setattr(engine, "actor", lambda _: nullcontext())
-    monkeypatch.setattr(engine, "current", lambda _: (task, None))
+    monkeypatch.setattr(engine, "leased_task", lambda _: task)
+    monkeypatch.setattr(engine, "validate", lambda _: None)
     monkeypatch.setattr(engine, "locked_task", lambda _: task)
     monkeypatch.setattr(engine, "profile", lambda *_: (conn, profile))
     recorded = Obj()
@@ -273,8 +274,10 @@ def test_full_queue_registers_one_failed_extraction(monkeypatch):
     policy.model.return_value = str(uuid4())
     policy.freeze.return_value = {"version": "fixture"}
     monkeypatch.setattr(automation, "Policy", lambda *_: policy)
-    monkeypatch.setattr(memory, "history", lambda *_: {"config": "fixture", "reused": 0})
-    monkeypatch.setattr(engine, "authorization", lambda *_: "fixture")
+    monkeypatch.setattr(
+        memory, "history", lambda *_: ({"config": "fixture", "reused": 0}, "fixture")
+    )
+    monkeypatch.setattr(engine, "authorization", lambda *_, lock_models: "fixture")
     queue = Mock()
     queue.count.return_value = 20
     monkeypatch.setattr(engine, "active", lambda cls, **kw: queue)

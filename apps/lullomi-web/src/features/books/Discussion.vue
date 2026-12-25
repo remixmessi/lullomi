@@ -11,7 +11,7 @@ import {
   Settings2,
   Unlock,
 } from '@lucide/vue'
-import { api, branch, project, taskLabels, useAction, type Book, type S } from '../../shared/http'
+import { modelTitle, api, branch, project, taskLabels, useAction, type Book, type S } from '../../shared/http'
 import { useTask } from '../story/useTask'
 import Modal from '../../shared/Modal.vue'
 import type { Plan } from './planning'
@@ -266,7 +266,7 @@ function decide(item: Plan, action: 'lock' | 'unlock' | 'accept') {
         <div class="row between actions">
           <small class="send-hint">只发送本轮问题和指定参考。</small>
           <small v-if="target" class="mobile cut" :title="target.connection.endpoint"
-            >{{ target.connection.name }} · {{ target.profile.model_name }}</small
+            >{{ target.connection.name }} · {{ modelTitle(target.profile) }}</small
           >
           <div class="row right">
             <button type="button" :disabled="!canPreview" @click="check"><Eye />预览</button>
@@ -297,7 +297,7 @@ function decide(item: Plan, action: 'lock' | 'unlock' | 'accept') {
           :disabled="inactive"
         >
           <option v-for="t in connections" :key="t.profile.id" :value="t.profile.id">
-            {{ t.connection.name }} · {{ t.profile.model_name }}
+            {{ t.connection.name }} · {{ modelTitle(t.profile) }}
           </option>
         </select>
         <small v-if="target">{{ target.connection.endpoint }}</small>
@@ -314,7 +314,7 @@ function decide(item: Plan, action: 'lock' | 'unlock' | 'accept') {
   <Modal v-if="preview" title="核对本轮发送内容" @close="!busy && (preview = false)"
     ><div class="stack">
       <strong v-if="target"
-        >{{ target.connection.name }} · {{ target.profile.model_name }} ·
+        >{{ target.connection.name }} · {{ modelTitle(target.profile) }} ·
         {{ target.connection.endpoint }}</strong
       >
       <div v-if="modelIssue" class="panel">

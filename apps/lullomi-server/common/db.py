@@ -120,17 +120,21 @@ def scope(b):
     return {"owner_id": b.owner_id, "project_id": b.project_id, "branch_id": b.id}
 
 
-def replay(req, body, perform):
+def replay(req, body, perform, *, legacy_defaults=None):
     """调用方先校验资源权限。在持有事务锁时查验原响应，再校验版本。"""
     key = req.headers.get("Idempotency-Key", "")
     require(0 < len(key) <= 180, 422, "missing_idempotency_key", "需要幂等键")
     action = req.method + ":" + req.path
-    signature = digest([body, req.headers.get("If-Match")])
+    etag = req.headers.get("If-Match")
+    signature = digest([body, etag])
     where = {"owner_id": req.user.id, "action": action, "request_key": key}
     with connection.cursor() as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", [digest(where)])
     old = active(m.IdempotencyRecord, **where).first()
     if old:
+        # 仅匹配升级前序列化补齐的默认字段，不改变新请求的指纹或执行参数。
+        if old.request_hash != signature and legacy_defaults:
+            signature = digest([legacy_defaults | body, etag])
         require(old.request_hash == signature, 409, "idempotency_conflict", "请求键已使用")
         return json.loads(old.result_ref)
     data = perform()

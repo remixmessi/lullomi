@@ -1,6 +1,7 @@
 """建书前的个人策划。每轮独立派发，只有确认操作能写入新作品。"""
 
 import json
+from itertools import batched
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from django.db.models.functions import Left
 from ninja import Status
 from psycopg.errors import CheckViolation
 from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema
 
 from common.db import (
     SYSTEM,
@@ -19,6 +21,7 @@ from common.db import (
     add,
     change,
     digest,
+    encode,
     ensure,
     fields,
     one,
@@ -26,6 +29,7 @@ from common.db import (
     require,
     scope,
 )
+from common.model_settings import matches_version, model_settings, runtime_version
 from common.web import Input, api
 from worker import engine, planning_agent
 from worker.discussion_stream import unfence
@@ -37,6 +41,8 @@ from .planning import Direction, Guide
 from .schemas import ProjectIn
 
 URL = "/me/book-discussions"
+LEGACY_CONTEXT_CHARS = 64000
+REFRESH_DISCUSSION = "请刷新页面，使用模型管理中的上下文设置。"
 GUIDE = (
     "一句话灵感",
     "目标读者",
@@ -92,12 +98,25 @@ class ConversationInput(Input):
     compact: bool = False
     summary: str | None = Field(None, max_length=4800)
     context_hash: str | None = Field(None, max_length=128)
-    context_chars: int = Field(64000, ge=4096, le=120000)
     tools: bool = False
     queued_index: int | None = Field(None, ge=0, le=4)
     queue_version: int | None = Field(None, ge=0)
     draft: dict[str, str] | None = None
     locked: list[str] = Field(default_factory=list, max_length=len(KEYS))
+    # 只用于旧页面核对已有回执。公开契约、任务参数和新请求指纹均省略此字段。
+    legacy_budget: SkipJsonSchema[int] = Field(
+        LEGACY_CONTEXT_CHARS, alias="context_chars", strict=True, ge=4096, le=120000, exclude=True
+    )
+
+    @property
+    def legacy_request(self) -> bool:
+        return "legacy_budget" in self.model_fields_set
+
+    def receipt_body(self) -> dict:
+        body = self.model_dump(exclude=set() if self.via_id else {"via_id"})
+        if self.legacy_request:
+            body["context_chars"] = self.legacy_budget
+        return body
 
 
 class FollowUp(Input):
@@ -200,6 +219,13 @@ def prepare(uid, data, *, lock=False):
     check_draft(draft)
     locked = data.locked if "locked" in data.model_fields_set else old.get("locked", [])
     require(set(locked) <= draft.keys())
+    conn, model = profile(uid, data.model_profile_id)
+    require(
+        conn.endpoint_version == data.endpoint_version
+        and matches_version(model, data.profile_version),
+        409,
+        "target_changed",
+    )
     refs = {
         "model_profile_id": str(data.model_profile_id),
         "question": data.question.strip(),
@@ -207,7 +233,7 @@ def prepare(uid, data, *, lock=False):
         "draft": draft,
         "locked": locked,
         "tools": data.tools,
-        "context_chars": data.context_chars,
+        "context_chars": model_settings(model).input_limit or 64000,
         "stream_version": 1,
     }
     # 标题留在个人任务中，不进入提示词。旧记录首次续聊时继承最早完成轮的灵感。
@@ -223,16 +249,52 @@ def prepare(uid, data, *, lock=False):
         refs["forked_from"] = str(previous.id)
     if data.mode == "steer":
         refs["redirected_from"] = str(previous.id)
-    view = planning_agent.prepare(refs, rows, old, PROMPT, data.compact, data.summary)
+    view = planning_agent.prepare(
+        refs, rows, old, PROMPT, data.compact, data.summary, conn.protocol, model
+    )
     view["context_hash"] = digest(
-        [view["context_hash"], data.endpoint_version, data.profile_version]
+        [view["context_hash"], conn.endpoint_version, runtime_version(model)]
     )
     return previous, refs, view
+
+
+def legacy_preview(request, data: ConversationInput) -> dict:
+    # 旧 Web 直发重试先用新键预览，再用原键提交。只能找回本人的已提交快照。
+    uid = request.user.id
+    permission(uid)
+    require("\x00" not in data.question)
+    rows = discussions(uid).filter(
+        input_refs__question=data.question.strip(),
+        input_refs__model_profile_id=str(data.model_profile_id),
+        input_refs__context_chars=data.legacy_budget,
+    )
+    receipts = active(
+        m.IdempotencyRecord,
+        owner_id=uid,
+        action="POST:" + request.path.removesuffix("/context/preview"),
+    )
+    body = data.receipt_body()
+    snapshots = rows.order_by("-created_at", "-id").values_list("id", "input_refs__context")
+    for batch in batched(snapshots.iterator(chunk_size=64), 64):
+        # 重复提问可能对应不同的草案与历史。批量核对任务 ID 和完整提交指纹。
+        views = {encode({"task_id": pk}): view for pk, view in batch if view}
+        hashes = dict(
+            receipts.filter(result_ref__in=views).values_list("result_ref", "request_hash")
+        )
+        for result, view in views.items():
+            if result not in hashes or data.context_hash not in (None, view["context_hash"]):
+                continue
+            submitted = body | {"context_hash": view["context_hash"]}
+            if hashes[result] == digest([submitted, request.headers.get("If-Match")]):
+                return view
+    raise Problem(422, "invalid_input", REFRESH_DISCUSSION)
 
 
 @api.post(URL + "/context/preview")
 def preview_discussion(request, data: ConversationInput):
     # 仅本人已可见的内容在本地整理。模型无效或未授权时也不发起任何外部请求。
+    if data.legacy_request:
+        return legacy_preview(request, data)
     return prepare(request.user.id, data)[2]
 
 
@@ -351,6 +413,7 @@ def discuss(request, data: ConversationInput):
         permission(uid)
 
         def send():
+            require(not data.legacy_request, 422, "invalid_input", REFRESH_DISCUSSION)
             previous, refs, view = prepare(uid, data, lock=True)
             if data.context_hash is not None:
                 require(data.context_hash == view["context_hash"], 409, "stale_preview")
@@ -368,13 +431,6 @@ def discuss(request, data: ConversationInput):
                 refs["questions"] = questions
                 if data.mode == "steer":
                     cancel(previous, previous.generation)
-            c, p = profile(uid, data.model_profile_id)
-            require(
-                c.endpoint_version == data.endpoint_version
-                and p.lock_version == data.profile_version,
-                409,
-                "target_changed",
-            )
             t = engine.submit(
                 uid,
                 refs,
@@ -382,10 +438,10 @@ def discuss(request, data: ConversationInput):
                 digest([request.path, request.headers["Idempotency-Key"]]),
             )
             # 冻结时若连接并发换版，整轮回滚，不能将旧预览派发到新地址。
-            current, model = profile(uid, p.id)
+            current, model = profile(uid, data.model_profile_id)
             require(
                 current.endpoint_version == data.endpoint_version
-                and model.lock_version == data.profile_version,
+                and matches_version(model, data.profile_version),
                 409,
                 "target_changed",
             )
@@ -394,9 +450,14 @@ def discuss(request, data: ConversationInput):
             return {"task_id": t.id}
 
         try:
-            # 无分支来源的旧客户端仍可用原键取回升级前的回执。
+            # 旧版未传预算时也把默认值纳入指纹。仅回执匹配兼容该值。
             result = replay(
-                request, data.model_dump(exclude=set() if data.via_id else {"via_id"}), send
+                request,
+                data.receipt_body(),
+                send,
+                legacy_defaults=None
+                if data.legacy_request
+                else {"context_chars": LEGACY_CONTEXT_CHARS},
             )
         except IntegrityError as exc:
             cause = exc.__cause__

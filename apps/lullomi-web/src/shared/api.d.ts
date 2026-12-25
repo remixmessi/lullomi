@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connections/{connection_id}/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Profile */
+        patch: operations["domains_connections_edit_profile"];
+        trace?: never;
+    };
     "/api/v1/connections/{connection_id}": {
         parameters: {
             query?: never;
@@ -4067,6 +4084,7 @@ export interface components {
     schemas: {
         /** Connection */
         Connection: {
+            settings?: components["schemas"]["ModelSettings"] | null;
             /** Name */
             name: string;
             /** Endpoint */
@@ -4091,6 +4109,64 @@ export interface components {
             /** Currency */
             currency?: string | null;
         };
+        /** ModelSettings */
+        ModelSettings: {
+            /**
+             * Alias
+             * @default
+             */
+            alias: string;
+            /** Context Window */
+            context_window?: number | null;
+            /** Max Tokens */
+            max_tokens?: number | null;
+            /** Thinking Levels */
+            thinking_levels?: ("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /** Default Thinking Level */
+            default_thinking_level?: ("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") | "omit" | null;
+            /**
+             * Thinking Protocol
+             * @default legacy
+             * @enum {string}
+             */
+            thinking_protocol: "legacy" | "adaptive";
+            /**
+             * Reasoning Effort
+             * @default auto
+             * @enum {string}
+             */
+            reasoning_effort: "auto" | "send" | "omit";
+            /**
+             * Supports Images
+             * @default false
+             */
+            supports_images: boolean;
+            /**
+             * Supports Documents
+             * @default false
+             */
+            supports_documents: boolean;
+            /**
+             * Available For Subagents
+             * @default false
+             */
+            available_for_subagents: boolean;
+            /**
+             * Native Web Search
+             * @default false
+             */
+            native_web_search: boolean;
+            /**
+             * Fast Mode
+             * @default false
+             */
+            fast_mode: boolean;
+            /**
+             * Allow Empty Thinking Signature
+             * @default false
+             */
+            allow_empty_thinking_signature: boolean;
+        };
         /** ModelListInput */
         ModelListInput: {
             /** Endpoint */
@@ -4109,6 +4185,7 @@ export interface components {
         };
         /** AddProfile */
         AddProfile: {
+            settings?: components["schemas"]["ModelSettings"] | null;
             /** Model Name */
             model_name: string;
             /** Input Price */
@@ -4117,6 +4194,12 @@ export interface components {
             output_price?: number | string | null;
             /** Currency */
             currency?: string | null;
+        };
+        /** EditProfile */
+        EditProfile: {
+            /** Lock Version */
+            lock_version: number;
+            settings: components["schemas"]["ModelSettings"];
         };
         /** UpdateTarget */
         UpdateTarget: {
@@ -5480,11 +5563,6 @@ export interface components {
             /** Context Hash */
             context_hash?: string | null;
             /**
-             * Context Chars
-             * @default 64000
-             */
-            context_chars: number;
-            /**
              * Tools
              * @default false
              */
@@ -6504,6 +6582,16 @@ export interface components {
             items: components["schemas"]["AuditInfo"][];
             next_cursor: number | null;
         };
+        ModelProfileInfo: {
+            /** Format: uuid */
+            id: string;
+            lock_version: number;
+            model_name: string;
+            input_price: string | null;
+            output_price: string | null;
+            currency: string | null;
+            settings: components["schemas"]["ModelSettings"];
+        };
         ConnectionInfo: {
             /** Format: uuid */
             id: string;
@@ -6516,15 +6604,7 @@ export interface components {
             endpoint_version: number;
             authorized_version: number | null;
             secret_configured: boolean;
-            profiles: {
-                /** Format: uuid */
-                id: string;
-                lock_version: number;
-                model_name: string;
-                input_price: string | null;
-                output_price: string | null;
-                currency: string | null;
-            }[];
+            profiles: components["schemas"]["ModelProfileInfo"][];
         };
         ConnectionInfoPage: {
             items: components["schemas"]["ConnectionInfo"][];
@@ -6959,6 +7039,11 @@ export interface components {
             order_version: number;
             sources: string[];
             preview_id: string;
+            target: {
+                endpoint: string;
+                model_name: string;
+                settings: components["schemas"]["ModelSettings"];
+            } | null;
         };
         AnswerResult: {
             /** Format: uuid */
@@ -8567,6 +8652,45 @@ export interface operations {
             };
         };
     };
+    domains_connections_edit_profile: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                connection_id: string;
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditProfile"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelProfileInfo"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     domains_connections_delete_connection: {
         parameters: {
             query?: never;
@@ -8639,7 +8763,9 @@ export interface operations {
     };
     domains_connections_test_connection: {
         parameters: {
-            query?: never;
+            query?: {
+                profile_id?: string | null;
+            };
             header: {
                 "X-CSRFToken": string;
                 "Idempotency-Key": string;

@@ -22,12 +22,12 @@ from common.db import (
     require,
     scope,
 )
+from common.model_settings import model_settings, runtime_version
 from common.web import B, Input, T, api
 from worker import engine
 
 from . import models as m
 from . import services as s
-from .connections import permission, profile
 from .retrieval import excluded_source, hidden_paragraphs, original_rows, question_rows
 
 
@@ -159,15 +159,14 @@ def sources(
 
 
 def history(b, data, kinds=None):
-    c, p = profile(b.owner_id, data.model_profile_id)
-    permission(b.owner_id, b.project_id)
+    c, p, access = engine.model_access(b, data.model_profile_id)
     require(
         data.scope in ("all", "selected") and (data.scope == "selected") == bool(data.chapter_ids)
     )
     cfg = digest(
-        [p.id, p.lock_version, c.endpoint_version, "extract-v1"]
+        [p.id, runtime_version(p), c.endpoint_version, "extract-v1"]
         if kinds is None
-        else [p.id, p.lock_version, c.endpoint_version, "extract-v2", kinds]
+        else [p.id, runtime_version(p), c.endpoint_version, "extract-v2", kinds]
     )
     ids = active(m.Chapter, **scope(b)).values("id")
     qs = active(m.ChapterHead, **scope(b), chapter_id__in=ids).order_by("chapter_id")
@@ -188,13 +187,14 @@ def history(b, data, kinds=None):
         }
         for h in rows
     ]
-    return {"config": cfg, "items": items, "reused": sum(x["reused"] for x in items)}
+    selected = {"config": cfg, "items": items, "reused": sum(x["reused"] for x in items)}
+    return selected, access
 
 
 @api.post(B + "/analysis/preview")
 def preview(request, project_id: UUID, branch_id: UUID, data: Analysis):
-    selected = history(branch(request.user.id, project_id, branch_id), data)
-    return selected | {"preview_hash": digest(selected)}
+    selected, access = history(branch(request.user.id, project_id, branch_id), data)
+    return selected | {"preview_hash": digest([selected, access])}
 
 
 @api.post(B + "/analysis", response={202: dict})
@@ -204,12 +204,12 @@ def analyze(request, project_id: UUID, branch_id: UUID, data: Analysis):
         b = branch(uid, project_id, branch_id, True)
 
         def perform():
-            selected = history(b, data)
+            selected, access = history(b, data)
             require(
-                data.preview_hash is None or data.preview_hash == digest(selected),
+                data.preview_hash is None or data.preview_hash == digest([selected, access]),
                 409,
                 "stale_preview",
-                "分析范围或版本已变化，请重新预览",
+                "分析范围、版本或模型配置已变化，请重新预览",
             )
             t = engine.submit(
                 uid,
@@ -217,6 +217,7 @@ def analyze(request, project_id: UUID, branch_id: UUID, data: Analysis):
                 "analyze_history",
                 digest([request.path, request.headers["Idempotency-Key"]]),
                 b,
+                expected_access=access,
             )
             for item in selected["items"]:
                 add(
@@ -418,16 +419,30 @@ def eligible(b, data):
     return list(original_rows(b, data.through_chapter_id, data.viewpoint_id))
 
 
+def question_plan(b, data, sources):
+    basis = [b.id, b.order_version, sources, data.model_dump(exclude={"preview_id"})]
+    target = access = None
+    if data.model_profile_id:
+        c, p, access = engine.model_access(b, data.model_profile_id)
+        basis.append(access)
+        target = {
+            "endpoint": c.endpoint,
+            "model_name": p.model_name,
+            "settings": model_settings(p).model_dump(),
+        }
+    return digest(basis), access, target
+
+
 @api.post(B + "/questions/preview")
 def question_preview(request, project_id: UUID, branch_id: UUID, data: Question):
     b = branch(request.user.id, project_id, branch_id)
     rows = eligible(b, data)
+    token, _, target = question_plan(b, data, source_manifest(rows))
     return {
         "order_version": b.order_version,
         "sources": sorted({str(r.id) for r, _, _, _ in rows}),
-        "preview_id": digest(
-            [b.id, b.order_version, source_manifest(rows), data.model_dump(exclude={"preview_id"})]
-        ),
+        "preview_id": token,
+        "target": target,
     }
 
 
@@ -439,20 +454,9 @@ def ask(request, project_id: UUID, branch_id: UUID, data: Question):
 
         def execute():
             rows = eligible(b, data)
-            if data.preview_id:
-                require(
-                    data.preview_id
-                    == digest(
-                        [
-                            b.id,
-                            b.order_version,
-                            source_manifest(rows),
-                            data.model_dump(exclude={"preview_id"}),
-                        ]
-                    ),
-                    409,
-                    "stale_question",
-                )
+            sources = source_manifest(rows)
+            token, access, _ = question_plan(b, data, sources)
+            require(data.preview_id is None or data.preview_id == token, 409, "stale_question")
             matches = []
             terms = data.question.strip("？? ").split()
             require(terms)
@@ -462,11 +466,8 @@ def ask(request, project_id: UUID, branch_id: UUID, data: Question):
                         matches.append((r, pid, term, text.index(term) + start))
                         break
             key = digest([request.path, request.headers["Idempotency-Key"]])
-            sources = source_manifest(rows)
             if data.model_profile_id:
-                permission(b.owner_id, b.project_id)
-                profile(b.owner_id, data.model_profile_id)
-                t = engine.submit(b.owner_id, params, "question", key, b)
+                t = engine.submit(b.owner_id, params, "question", key, b, expected_access=access)
             else:
                 t = add(
                     m.Task,
@@ -624,7 +625,7 @@ def extract_final(b, f, is_new):
     kinds = ["general" if k == "extraction" else "character_state" for k in enabled]
     try:
         data = Analysis(scope="selected", chapter_ids=[f.chapter_id], model_profile_id=model_id)
-        selection = history(b, data, kinds)
+        selection, access = history(b, data, kinds)
         t = engine.submit(
             b.owner_id,
             data.model_dump(mode="json")
@@ -634,6 +635,7 @@ def extract_final(b, f, is_new):
             b,
             chapter=f.chapter_id,
             rev=f.revision_id,
+            expected_access=access,
         )
     except Problem as exc:
         # 授权或配置失效不撤销定稿，也不能创建可执行的任务。

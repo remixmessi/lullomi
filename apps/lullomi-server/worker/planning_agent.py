@@ -2,7 +2,7 @@
 
 import re
 
-from adapters.provider import ChatRequest, ToolBatch
+from adapters.provider import ChatRequest, ToolBatch, context_size
 from common.agent import Query
 from common.db import SYSTEM, Problem, actor, digest, encode, require
 
@@ -71,12 +71,6 @@ def message_hash(request):
     return digest(request)
 
 
-def size(request):
-    if isinstance(request, ChatRequest):
-        return len(encode({"messages": request.messages, "tools": request.tools}))
-    return len(request)
-
-
 def excerpt(text, limit):
     text = " ".join(text.split())
     if len(text) <= limit:
@@ -105,10 +99,10 @@ def checkpoint(rows, previous, covered, budget):
     return joined if len(joined) <= budget else excerpt(joined, budget)
 
 
-def prepare(refs, rows, previous, prompt, compact, summary):
+def prepare(refs, rows, previous, prompt, compact, summary, protocol, model):
     history = transcript(rows)
     limit = refs["context_chars"]
-    before = size(message(refs, history, prompt))
+    before = context_size(protocol, model, message(refs, history, prompt))
     # 已核准的检查点在后继轮次继续使用，即使切换到更大的上下文也不自动展开。
     start = previous.get("covered", 0)
     covered = max(start, max(1, len(rows) - 1)) if compact and rows else start
@@ -121,7 +115,7 @@ def prepare(refs, rows, previous, prompt, compact, summary):
             if summary is not None and covered
             else checkpoint(rows, previous, covered, budget)
         )
-        after = size(message(refs, history, prompt))
+        after = context_size(protocol, model, message(refs, history, prompt))
         # 提前整理早期问答，若只剩最近一轮则优先保留到硬上限。
         target = limit - reserve
         if covered < len(rows) - 1:
@@ -132,7 +126,7 @@ def prepare(refs, rows, previous, prompt, compact, summary):
             raise Problem(
                 413,
                 "narrow_selection",
-                "问题、草案或摘要超出上下文预算，请精简内容或调高预算。",
+                "问题、草案或摘要超出模型可用上下文，请精简内容或在模型管理中核对窗口与最大输出。",
             )
         # 一次移走足够的整轮问答，避免在长会话中逐轮重复序列化。
         excess = after - target
@@ -180,7 +174,9 @@ def run(node, refs, rows, prompt, guard):
         return engine.invoke(node, initial, guard=guard)
     batches = []
     while True:
-        request = ChatRequest(initial.messages + agent.tool_messages(batches), DEFINITIONS)
+        request = ChatRequest(
+            initial.messages + agent.tool_messages(batches), DEFINITIONS, initial.thinking
+        )
         result = engine.invoke(node, request, guard=guard)
         if not isinstance(result, ToolBatch):
             return result
@@ -189,6 +185,7 @@ def run(node, refs, rows, prompt, guard):
         with actor(SYSTEM):
             task, _ = engine.current(node)
             guard()
+            conn, model = engine.profile(task.owner_id, refs["model_profile_id"])
             batch = []
             for pk, name, query, signature in calls:
                 hits = search(name, query, refs, history)
@@ -198,10 +195,14 @@ def run(node, refs, rows, prompt, guard):
                 # 为后续模型调用保留完整配对，预算不够时先减少摘录数量。
                 while (
                     hits
-                    and size(
+                    and context_size(
+                        conn.protocol,
+                        model,
                         ChatRequest(
-                            initial.messages + agent.tool_messages([*batches, batch]), DEFINITIONS
-                        )
+                            initial.messages + agent.tool_messages([*batches, batch]),
+                            DEFINITIONS,
+                            initial.thinking,
+                        ),
                     )
                     > refs["context_chars"]
                 ):

@@ -23,9 +23,10 @@ from common.db import (
     require,
     scope,
 )
+from common.model_settings import runtime_version
 from domains import models as m
 from domains import services as s
-from domains.connections import metering, permission, profile
+from domains.connections import locked_profiles, metering, permission, profile
 
 
 def event(t, kind, body=None):
@@ -77,10 +78,24 @@ def check_queue_capacity(uid, *, extraction=False) -> bool:
     return available
 
 
-def submit(uid, params, kind, key, b=None, study=None, chapter=None, rev=None):
+def submit(
+    uid, params, kind, key, b=None, study=None, chapter=None, rev=None, *, expected_access=None
+):
     params = params.copy()
     lock_author(uid)
-    params["access_version"] = authorization(uid, b.project_id if b else None, params)
+    params["access_version"] = authorization(
+        uid, b.project_id if b else None, params, lock_models=True
+    )
+    if expected_access is not None and expected_access != params["access_version"]:
+        if study:
+            raise Problem(409, "invalid_preview")
+        if kind == "question":
+            raise Problem(409, "stale_question")
+        if kind in ("planning", "extract"):
+            raise Problem(409, "target_changed")
+        if kind == "analyze_history" or (kind == "review" and not chapter):
+            raise Problem(409, "stale_preview")
+        raise Problem(409, "stale_context")
     available = check_queue_capacity(uid, extraction=kind == "extract")
     t = add(
         m.Task,
@@ -154,7 +169,15 @@ def binding_versions(uid, pid, refs: dict) -> list:
     return state
 
 
-def authorization(uid, pid, refs):
+def model_access(b, pk):
+    """单模型操作用同一次读取生成预览内容和待复核的授权摘要。"""
+    permission(b.owner_id, b.project_id)
+    c, p = profile(b.owner_id, pk)
+    access = _authorization(b.owner_id, b.project_id, {}, [(c, p)])
+    return c, p, access
+
+
+def authorization(uid, pid, refs, *, lock_models=False):
     keys = {refs["model_profile_id"], *refs.get("candidate_profile_ids", [])}
     if refs.get("fallback_profile_id"):
         keys.add(refs["fallback_profile_id"])
@@ -164,10 +187,16 @@ def authorization(uid, pid, refs):
         for n in group
         if n.get("model_profile_id") and not n.get("disabled")
     )
+    targets = (
+        locked_profiles(uid, keys) if lock_models else (profile(uid, pk) for pk in sorted(keys))
+    )
+    return _authorization(uid, pid, refs, targets)
+
+
+def _authorization(uid, pid, refs, targets):
     state = binding_versions(uid, pid, refs) if refs.get("binding_snapshot") else []
-    for pk in sorted(keys):
-        c, p = profile(uid, pk)
-        state.append([c.id, c.endpoint_version, c.authorized_version, p.id, p.lock_version])
+    for c, p in targets:
+        state.append([c.id, c.endpoint_version, c.authorized_version, p.id, runtime_version(p)])
     if pid:
         state.append(one(m.DataPolicy, owner_id=uid, project_id=pid).lock_version)
     pref = active(m.AuthorPreference, owner_id=uid, feature="external_allowed").first()
@@ -469,9 +498,14 @@ def owns_lease(t, n):
     )
 
 
-def current(n):
+def leased_task(n):
     t = find_locked_task(n.task_id)
     require(t and owns_lease(t, n), 409, "stale_lease")
+    return t
+
+
+def current(n):
+    t = leased_task(n)
     return t, validate(t)
 
 
@@ -506,17 +540,13 @@ def invoke(n, prompt, profile_id=None, guard=None):
 
 def invoke_once(n, prompt, profile_id=None, guard=None):
     with actor(SYSTEM):
-        t, _ = current(n)
+        t = leased_task(n)
+        # 先取本次待发送的配置，再复核任务保存的授权版本，防止核验后读到新参数。
+        conn, p = profile(t.owner_id, profile_id or t.input_refs["model_profile_id"])
         if guard:
             guard()
-        if "context_chars" in t.input_refs:
-            size = (
-                len(encode({"messages": prompt.messages, "tools": prompt.tools}))
-                if isinstance(prompt, provider.ChatRequest)
-                else len(prompt)
-            )
-            require(size <= t.input_refs["context_chars"], 422, "required_context_too_long")
-        conn, p = profile(t.owner_id, profile_id or t.input_refs["model_profile_id"])
+        validate(t)
+        provider.check_window(conn.protocol, p, prompt, t.input_refs.get("context_chars"))
         provider.address(conn.endpoint, conn.protocol)
         call = add(
             m.ModelCall,

@@ -3,7 +3,7 @@ import {ref,computed,onMounted,watch,nextTick} from 'vue'
 import {BookOpen,Search} from '@lucide/vue'
 import {useRoute} from 'vue-router'
 import Modal from '../../shared/Modal.vue'
-import {api,branch,chapter,list,profiles,taskLabels,useAction,type Chapter,type S} from '../../shared/http'
+import {api,branch,chapter,list,profiles,Problem,taskLabels,useAction,type Chapter,type S} from '../../shared/http'
 import {useTask} from './useTask'
 const props=defineProps<{book:S['BookSettings'],chapters:Chapter[]}>()
 const b=branch(props.book),url=b+'/questions',{busy,run,error}=useAction()
@@ -34,7 +34,10 @@ function preview(){run(async()=>{
  plan.value=await api(url+'/preview','POST',payload.value)
 })}
 function ask(){run(async()=>{
- const answer=await api<S['AnswerResult']>(url,'POST',{...payload.value,preview_id:plan.value!.preview_id},undefined,request)
+ const answer=await api<S['AnswerResult']>(url,'POST',{...payload.value,preview_id:plan.value!.preview_id},undefined,request).catch(e=>{
+   if(e instanceof Problem && e.code==='stale_question')plan.value=undefined
+   throw e
+ })
  plan.value=undefined;questionId=answer.question_id
  if(answer.status==='completed')result.value=answer
  else await monitor(answer.task_id)
@@ -64,7 +67,21 @@ function save(){run(async()=>{await api(url+'/'+questionId+'/notes','POST',{titl
 <p v-if="result.unknown">当前范围没有可核实的引文。可以换用原文关键词，或调整截止章节与视角。</p>
 <template v-else><div class="row rule wrap" v-for="e in result.evidence" :key="e.id"><small>{{title(e.chapter_id)}}</small><strong>{{e.quote}}</strong><button type="button" class="right" @click="inspect(e)" :disabled="busy">查看原文</button></div>
 <p v-if="saved">已保存到创作资源</p><button v-else class="outline right" @click="save" :disabled="busy">保存为手记</button></template></section>
-<Modal v-if="plan" title="确认查询范围" @close="plan=undefined;error='' "><div class="stack"><p>截至《{{title(through)}}》，可引用 {{plan.sources.length}} 份定稿。</p><strong>{{question}}</strong><p>{{connection?connection.title+' · '+connection.endpoint:'仅检索，不调用模型'}}</p><p class="error">{{error}}</p><button class="primary" @click="ask" :disabled="busy">{{model?'确认提问':'确认查询'}}</button></div></Modal>
+<Modal v-if="plan" title="确认查询范围" @close="plan=undefined;error='' ">
+ <div class="stack">
+  <p>截至《{{title(through)}}》，可引用 {{plan.sources.length}} 份定稿。</p>
+  <strong>{{question}}</strong>
+  <div v-if="plan.target" class="panel stack target">
+   <p><strong>{{plan.target.model_name}}</strong> · {{plan.target.endpoint}}</p>
+   <p>上下文窗口 {{plan.target.settings.context_window ?? '未设置'}} · 最大输出 {{plan.target.settings.max_tokens ?? '未设置'}}</p>
+   <p>原生联网搜索{{plan.target.settings.native_web_search?'开启':'关闭'}} · Fast 模式{{plan.target.settings.fast_mode?'开启':'关闭'}}</p>
+   <small v-if="plan.target.settings.native_web_search || plan.target.settings.fast_mode">联网搜索或 Fast 模式可能产生额外费用。</small>
+  </div>
+  <p v-else>仅检索，不调用模型</p>
+  <p v-if="error" class="error">{{error}}</p>
+  <button class="primary" @click="ask" :disabled="busy">{{model?'确认提问':'确认查询'}}</button>
+ </div>
+</Modal>
 <Modal v-if="quote" :title="quote.title" @close="quote=undefined"><article class="prose">{{quote.before}}<mark>{{quote.match}}</mark>{{quote.after}}</article></Modal>
 </template>
-<style scoped>.landscape{padding:34px 42px}.landscape>*{max-width:60%;color:var(--ink)}fieldset{margin:0;min-width:0}</style>
+<style scoped>.landscape{padding:34px 42px}.landscape>*{max-width:60%;color:var(--ink)}fieldset{margin:0;min-width:0}.target{overflow-wrap:anywhere}</style>

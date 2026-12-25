@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {start,source,button,newBook,original,finalize} from './fixture'
 // Only the model protocol is simulated. The browser, API, database and worker are independent processes.
 const calls:string[]=[]
+let options: { model: string; max_tokens?: number; reasoning_effort?: string }
 let waitForReading:Promise<void>|undefined
 let rejectContinuity=false
 let heldStream: Promise<void> | undefined
@@ -12,6 +13,7 @@ let continuePlanning: (() => void) | undefined
 const server=createServer(async(req,res)=>{
  let raw='';req.setEncoding('utf8');for await(const chunk of req)raw+=chunk
  const body=JSON.parse(raw)
+ options = {model: body.model, max_tokens: body.max_tokens, reasoning_effort: body.reasoning_effort}
  if(req.url!=='/v1/chat/completions'||body.model!=='local'||!body.stream){res.writeHead(400).end();return}
  const prompt=body.messages.at(-1).content as string;calls.push(prompt)
  const input=prompt.startsWith('{')?JSON.parse(prompt):{}
@@ -169,6 +171,38 @@ test('旧稿预览防换版，选一章再补全书，复用和失效',async({pa
 test('批量审稿按选章和检查项执行，查看证据，手动修改',async({page:p})=>{
  await original(p);await button(p,'允许本书使用外部模型').click();await expect(button(p,'预览输入')).toBeVisible();await p.getByText('作品概览与资料').click();await button(p,'审稿中心').click();await p.getByLabel(/靠岸/).check();await p.getByLabel('剧情逻辑').check();await button(p,'预览审稿范围').click();await expect(p.getByRole('dialog')).toContainText('2 项');expect(calls).toHaveLength(1);await button(p,'确认开始审稿').click();await expect(p.getByText('考虑更具体的颜色')).toHaveCount(2,{timeout:12000});expect(calls).toHaveLength(3);await button(p,'定位原文').first().click();await expect(p.locator('mark')).toHaveText('白帆');await button(p,'关闭').click();await button(p,'采纳修改').first().click();await expect(p.getByText('已采纳')).toBeVisible();await p.getByRole('link',{name:'写作台',exact:true}).click();await expect(p.locator('.tiptap')).toHaveText('银帆靠岸。')
 })
+test('问这本书 · 另一标签换版后旧确认不会外发，重新预览显示实际配置', async ({page: p}) => {
+  await original(p)
+  await finalize(p)
+  await button(p, '允许本书使用外部模型').click()
+  await expect(button(p, '预览输入')).toBeVisible()
+  await p.getByText('作品概览与资料').click()
+  await button(p, '问这本书').click()
+  await p.getByLabel('我的问题').fill('白帆')
+  await p.getByLabel('回答方式').selectOption({ index: 1 })
+  await button(p, '预览提问范围').click()
+  const dialog = p.getByRole('dialog')
+  await expect(dialog).toContainText('原生联网搜索关闭')
+  const other = await p.context().newPage()
+  await other.goto('/models')
+  await button(other, '模型配置').click()
+  await button(other, '8Ki').click()
+  await button(other, '保存配置').click()
+  await expect(other.getByText('模型配置已保存')).toBeVisible()
+  await other.close()
+  await button(p, '确认提问').click()
+  await expect(p.getByRole('alert')).toContainText('重新预览')
+  await expect(dialog).toBeHidden()
+  expect(calls).toHaveLength(1)
+  await expect(p.getByLabel('我的问题')).toHaveValue('白帆')
+  await button(p, '预览提问范围').click()
+  await expect(dialog).toContainText('最大输出 8192')
+  await button(p, '确认提问').click()
+  await expect(p.getByText('船已到港')).toBeVisible({ timeout: 12000 })
+  expect(calls).toHaveLength(2)
+  expect(options.max_tokens).toBe(8192)
+})
+
 test('问这本书只查截止章内定稿，有证据才能摘记',async({page:p})=>{
  await original(p);await finalize(p);await button(p,'允许本书使用外部模型').click();await expect(button(p,'预览输入')).toBeVisible();await p.getByText('作品概览与资料').click();await button(p,'问这本书').click();await p.getByLabel('我的问题').fill('白帆');await p.getByLabel('截止章节').selectOption({index:0});await button(p,'预览提问范围').click();await button(p,'确认查询').click();await expect(p.getByText('暂时无法确认')).toBeVisible();expect(calls).toHaveLength(1)
  await p.getByLabel('截止章节').selectOption({index:2});await p.getByLabel('回答方式').selectOption({index:1});await button(p,'预览提问范围').click();await button(p,'确认提问').click();await expect(p.getByText('船已到港')).toBeVisible({timeout:12000});await button(p,'查看原文').click();await expect(p.locator('mark')).toHaveText('白帆靠岸。');await button(p,'关闭').click();await button(p,'保存为手记').click();await expect(p.getByText('已保存到创作资源')).toBeVisible();await p.getByRole('link',{name:'任务',exact:true}).click();await button(p,'任务详情').first().click();await expect(p.getByText(/已记录 .* 条事件/)).toBeVisible();await p.getByRole('link',{name:'通知',exact:true}).click();await button(p,'标为已读').first().click();await expect(p.getByText('已读',{exact:true})).toBeVisible();await p.reload();await expect(p.getByText('已读',{exact:true})).toBeVisible();await p.getByText('查看来源').first().click();await expect(p.getByLabel('我的问题')).toHaveValue('白帆');await expect(p.getByText('船已到港')).toBeVisible();expect(calls).toHaveLength(2)
@@ -245,6 +279,27 @@ test('无主笔片段只供子流程使用，条件演算区分数字与文本�
  await newBook(p);await button(p,'允许本书使用外部模型').click();await expect(p.getByLabel('执行流程').locator('option')).toHaveCount(2);await p.getByLabel('执行流程').selectOption({index:1});await p.getByLabel('候选数量').selectOption('2');await p.getByText('本次模型与检索权限').click();await p.getByLabel('逐稿选择模型').check();await p.getByLabel('第 2 稿模型').selectOption({label:'另一个连接 · local'});await p.getByLabel('备用模型').selectOption({label:'另一个连接 · local'});await button(p,'预览输入').click();await expect(d).toContainText('第 2 稿 · 另一个连接');await expect(d).toContainText('备用 · 另一个连接');expect(calls).toHaveLength(1)
 })
 
+test('模型配置 · 测试连接和主笔均使用同一真实模型 ID 与请求参数',async({ page:p })=>{
+  await button(p,'模型配置').click()
+  await p.getByLabel('别名',{exact:true}).fill('晚风')
+  await button(p,'1M').click()
+  await button(p,'64Ki').click()
+  await button(p,'medium').click()
+  await p.getByLabel('思考强度参数').selectOption('send')
+  await button(p,'保存配置').click()
+  await expect(p.getByText('模型配置已保存')).toBeVisible()
+  expect(calls).toHaveLength(1)
+  const expected = {model: 'local', max_tokens:65536, reasoning_effort:'medium'}
+  await button(p,'测试连接').click()
+  await expect(p.getByText('模型连接测试通过')).toBeVisible()
+  expect(options).toEqual(expected)
+  await newBook(p)
+  await p.locator('.modes').getByText('AI 主笔').click()
+  await button(p,'允许本书使用外部模型').click()
+  await generate(p,1)
+  expect(calls).toHaveLength(3)
+  expect(options).toEqual(expected)
+})
 test('更新服务地址需重新授权，选填单价，分组对账与导出',async({page:p})=>{
  await button(p,'修改地址或密钥').click()
  await p.getByLabel('新服务地址').fill('https://127.0.0.1:18646/v1')
@@ -1157,6 +1212,57 @@ async function plan(p: Page, question: string) {
   await p.getByLabel('本轮问题').fill(question)
   await button(p, '发送').click()
 }
+
+test('策划建书直接沿用模型窗口、预留输出和思考设置', async ({ page: p }) => {
+  await button(p, '模型配置').click()
+  await button(p, '1M').click()
+  await button(p, '8Ki').click()
+  await button(p, 'medium').click()
+  await button(p, '保存配置').click()
+  await expect(p.getByText('模型配置已保存')).toBeVisible()
+  await p.goto('/new?mode=dialogue')
+  await button(p, '模型与上下文').click()
+  const dialog = p.getByRole('dialog')
+  await expect(dialog.getByLabel('输入预算')).toHaveCount(0)
+  await expect(dialog).toContainText('1,000,000')
+  await expect(dialog).toContainText('8,192')
+  await expect(dialog).toContainText('medium')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await expect(dialog.getByRole('link', { name: '在模型管理中修改' })).toBeVisible()
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  if (process.env.LULLOMI_CAPTURE)
+    await p.screenshot({ path: process.env.LULLOMI_CAPTURE + '/planning-model.png' })
+  await button(p, '关闭').click()
+  await p.getByLabel('本轮问题').fill('海岛')
+  const request = p.waitForRequest('**/me/book-discussions/context/preview')
+  await button(p, '预览').click()
+  expect((await request).postDataJSON()).not.toHaveProperty('context_chars')
+  await expect(dialog).toContainText(/991,?808/)
+  await button(p, '确认发送').click()
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(options).toEqual({ model: 'local', max_tokens: 8192, reasoning_effort: 'medium' })
+})
+
+test('策划建书在另一标签更新模型后可刷新预览，不自动发送', async ({ page: p }) => {
+  const other = await p.context().newPage()
+  await other.goto('/models')
+  await p.goto('/new?mode=dialogue')
+  await expect(button(p, '模型与上下文')).toContainText('local')
+  await other.getByRole('button', { name: '模型配置' }).click()
+  await button(other, '200k').click()
+  await button(other, '保存配置').click()
+  await expect(other.getByText('模型配置已保存')).toBeVisible()
+  await other.close()
+  await p.getByLabel('本轮问题').fill('海岛')
+  await button(p, '预览').click()
+  const dialog = p.getByRole('dialog')
+  await expect(dialog.getByRole('alert')).toContainText('模型')
+  await expect(button(p, '确认发送')).toBeDisabled()
+  await button(p, '刷新模型').click()
+  await expect(dialog).toContainText('200,000')
+  await expect(dialog).toContainText('海岛')
+  expect(calls).toEqual(['请回复 OK'])
+})
 
 test('策划 Agent 等待首字可停，流中刷新保留片段，待发追问不会自动发送', async ({ page: p }) => {
   const before = closedStreams

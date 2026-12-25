@@ -270,7 +270,51 @@ def test_partial_stream_replay_and_late_output(chat, monkeypatch):
     assert not m.NodeRun.objects.filter(task_id=task, status="running").exists()
 
 
+def configure_context(a, window, output):
+    path = (
+        "/connections/" + a.call("GET", "/connections")["items"][0]["id"] + "/profiles/" + a.profile
+    )
+    updated = a.call(
+        "PATCH",
+        path,
+        {
+            "lock_version": a.turn["profile_version"],
+            "settings": {"context_window": window, "max_tokens": output},
+        },
+    )
+    a.turn["profile_version"] = updated["lock_version"]
+
+
+def test_book_discussion_inherits_window_and_switches_models(chat):
+    a = chat
+    preview = URL + "/context/preview"
+    assert a.call("POST", preview, a.turn)["limit"] == 64000
+    a.call("POST", preview, a.turn | {"context_chars": 120000}, 422)
+    configure_context(a, 1000000, 131072)
+    view = a.call("POST", preview, a.turn)
+    assert view["limit"] == 868928
+    task = a.call("POST", URL, a.turn | {"context_hash": view["context_hash"]}, 202)
+    assert m.Task.objects.get(id=task["task_id"]).input_refs["context_chars"] == 868928
+    assert tick()
+    path = "/connections/" + a.call("GET", "/connections")["items"][0]["id"] + "/profiles"
+    other = a.call(
+        "POST",
+        path,
+        {"model_name": "small", "settings": {"context_window": 8192, "max_tokens": 4096}},
+        201,
+    )
+    data = a.turn | {
+        "previous_id": task["task_id"],
+        "model_profile_id": other["id"],
+        "profile_version": 1,
+    }
+    assert a.call("POST", preview, data)["limit"] == 4096
+    a.call("POST", URL, data | {"question": "甲" * 5000}, 413)
+    assert len(a.calls) == 1 and m.Task.objects.count() == 1
+
+
 def test_context_checkpoint_branch_and_tool_boundaries(chat, monkeypatch):
+    configure_context(chat, 8000, 2000)
     ids = []
     for i in range(4):
         chat.answer["reply"] = "记得灯塔吗？" + "海风" * 1000
@@ -283,7 +327,6 @@ def test_context_checkpoint_branch_and_tool_boundaries(chat, monkeypatch):
     preview_url = URL + "/context/preview"
     data = chat.turn | {
         "previous_id": ids[-1],
-        "context_chars": 6000,
         "tools": True,
         "draft": {"主角与目标": "船长"},
         "locked": ["主角与目标"],
@@ -397,10 +440,10 @@ def test_unknown_result_requires_explicit_resolution(chat, monkeypatch):
 
 
 def test_long_history_compaction_retains_author_decisions(chat):
+    configure_context(chat, 40000, 8000)
     data = chat.turn | {
         "draft": {"主角与目标": "邮差"},
         "locked": ["主角与目标"],
-        "context_chars": 32000,
     }
     for i in range(9):
         chat.answer.update(reply="信" * 16000, memory=f"第{i}个决定，待确认来信人。")
@@ -418,7 +461,13 @@ def test_long_history_compaction_retains_author_decisions(chat):
     data["summary"] = "作者已核定纪要"
     view = chat.call("POST", URL + "/context/preview", data)
     assert view["summary"] == data["summary"]
-    chat.call("POST", URL, data | {"context_chars": 4096, "question": "甲" * 5000}, 413)
+    chat.call(
+        "POST",
+        URL,
+        data
+        | {"question": "甲" * 20000, "draft": {"主角与目标": "乙" * 10000, "书名": "丙" * 5000}},
+        413,
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -649,3 +698,117 @@ def test_remove_session_rejects_stale_queue_and_unauthorized_calls(chat):
     assert chat.call("GET", path)["questions"] == ["待发"]
     remove_session(chat, pk)
     assert not tick() and not chat.calls
+
+
+def test_renaming_model_preserves_discussion_and_confirmation(chat):
+    a = chat
+    path = (
+        "/connections/" + a.call("GET", "/connections")["items"][0]["id"] + "/profiles/" + a.profile
+    )
+    task = a.call("POST", URL, a.turn, 202)
+    assert tick()
+    current = URL + "/" + task["task_id"]
+    old = a.call("GET", current)
+    row = a.call("PATCH", path, {"lock_version": 1, "settings": {"alias": "策划"}})
+    assert a.call("GET", current)["draft"] == old["draft"]
+    a.call("POST", current + "/confirm", {"title": "合成策划"}, 201)
+    a.call("POST", URL, a.turn, 202)
+    a.call("POST", URL, a.turn | {"profile_version": row["lock_version"]}, 202)
+    a.call("PATCH", path, {"lock_version": row["lock_version"], "settings": {"max_tokens": 4096}})
+    a.call("POST", URL, a.turn, 409)
+    a.call("POST", URL, a.turn | {"profile_version": row["lock_version"]}, 409)
+
+
+def test_replay_legacy_default_budget_without_restoring_input(chat):
+    from common.db import actor, change, digest
+    from domains.discussions import ConversationInput
+
+    a = chat
+    key = "old-default"
+    receipt = a.call("POST", URL, a.turn, 202, key=key)
+    assert tick()
+    body = ConversationInput(**a.turn).model_dump(exclude={"via_id"})
+    row = m.IdempotencyRecord.objects.get(request_key=key)
+    assert row.request_hash == digest([body, None])
+    with actor(a.id):
+        change(row, request_hash=digest([body | {"context_chars": 64000}, None]))
+    assert a.call("POST", URL, a.turn, 202, key=key) == receipt
+    for patch in ({"question": "另一个问题"}, {"via_id": str(uuid4())}):
+        assert a.call("POST", URL, a.turn | patch, 409, key=key)["code"] == "idempotency_conflict"
+    a.call("POST", URL, a.turn, 409, key=key, etag='"2"')
+    explicit = a.turn | {"context_chars": 64000}
+    assert a.call("POST", URL, explicit, 202, key=key) == receipt
+    a.call("POST", URL, explicit, 409, key=key, etag='"2"')
+    a.call("POST", URL, explicit | {"question": "异参"}, 409, key=key)
+    with actor(a.id):
+        change(row, request_hash=digest([body | {"context_chars": 32000}, None]))
+    assert a.call("POST", URL, a.turn, 409, key=key)["code"] == "idempotency_conflict"
+    a.call("POST", URL, explicit, 409, key=key)
+    assert m.Task.objects.count() == len(a.calls) == 1 and not tick()
+
+
+@pytest.mark.parametrize("budget", [64000, 32000])
+def test_old_web_retries_preview_and_send_after_lost_receipt(chat, budget):
+    from common.db import actor, change, digest
+    from domains.discussions import ConversationInput
+
+    a = chat
+    preview = URL + "/context/preview"
+    key = "old-web"
+    if budget != 64000:
+        configure_context(a, budget + 8192, 8192)
+    body = a.turn | {
+        "previous_id": None,
+        "draft": {},
+        "locked": [],
+        "tools": False,
+        "mode": "continue",
+        "compact": False,
+    }
+    old = body | {"context_chars": budget}
+    view = a.call("POST", preview, body)
+    send = body | {"context_hash": view["context_hash"]}
+    submitted = send | {"context_chars": budget}
+    receipt = a.call("POST", URL, send, 202, key=key)
+    assert tick()
+    # 新版回执不能当作旧版请求重放，即使窗口碰巧相同。
+    a.call("POST", preview, old, 422)
+    a.call("POST", URL, submitted, 409, key=key)
+    row = m.IdempotencyRecord.objects.get(request_key=key)
+    signature = ConversationInput(**send).model_dump(exclude={"via_id"}) | {"context_chars": budget}
+    with actor(a.id):
+        change(row, request_hash=digest([signature, None]))
+    configure_context(a, 1000000, 8192)
+    # 旧页面直发重试先用独立请求键重新预览。只有提交会重用原键。
+    assert a.call("POST", preview, old) == view
+    assert a.call("POST", URL, submitted, 202, key=key) == receipt
+    if budget == 64000:
+        assert a.call("POST", URL, send, 202, key=key) == receipt
+    else:
+        a.call("POST", URL, send, 409, key=key)
+    a.call("POST", preview, old | {"draft": {"书名": "异稿"}}, 422)
+    a.call("POST", URL, submitted | {"context_hash": "different"}, 409, key=key)
+    a.call("POST", URL, submitted, 422, key="unused")
+    assert not m.IdempotencyRecord.objects.filter(request_key="unused").exists()
+    other = Author("other_author")
+    other.call("POST", preview, old, 422)
+    other.call("POST", URL, submitted, 422, key=key)
+    assert m.Task.objects.count() == m.ModelCall.objects.count() == len(a.calls) == 1
+    assert not tick()
+    remove_session(a, receipt["task_id"])
+    a.call("POST", preview, old, 422)
+    a.call("POST", URL, submitted, 404, key=key)
+
+
+def test_old_budget_never_creates_a_new_discussion(chat):
+    a = chat
+    configure_context(a, 1000000, 8192)
+    for value in (64000, 32000, 120000, 4095, 120001, None, True, "64000"):
+        body = a.turn | {"context_chars": value}
+        a.call("POST", URL + "/context/preview", body, 422)
+        a.call("POST", URL, body, 422, key="same-key")
+    a.call("POST", URL, a.turn | {"legacy_budget": 64000}, 422, key="same-key")
+    assert not m.Task.objects.exists() and not m.Outbox.objects.exists()
+    assert not m.IdempotencyRecord.objects.filter(request_key="same-key").exists()
+    a.call("POST", URL, a.turn, 202, key="same-key")
+    assert m.Task.objects.get().input_refs["context_chars"] == 991808

@@ -102,7 +102,7 @@ class ContractAPI(NinjaAPI):
                     header("X-CSRFToken")
                 if (
                     name in IDEMPOTENT
-                    or oid == "domains_planning_propose"
+                    or oid in ("domains_planning_propose", "domains_connections_edit_profile")
                     or oid in ("replacementCommit", "projectRestoreCommit")
                     or oid.startswith("study_")
                     and method == "post"

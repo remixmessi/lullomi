@@ -318,6 +318,87 @@
         ]
       }
     },
+    "/api/v1/connections/{connection_id}/profiles/{profile_id}": {
+      "patch": {
+        "operationId": "domains_connections_edit_profile",
+        "summary": "Edit Profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Connection Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "in": "path",
+            "name": "profile_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProfileInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/connections/{connection_id}": {
       "delete": {
         "operationId": "domains_connections_delete_connection",
@@ -446,6 +527,23 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "in": "query",
+            "name": "profile_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Profile Id"
+            },
+            "required": false
           },
           {
             "name": "X-CSRFToken",
@@ -19882,6 +19980,16 @@
       "Connection": {
         "additionalProperties": false,
         "properties": {
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 100,
             "minLength": 1,
@@ -19972,6 +20080,135 @@
         "title": "Connection",
         "type": "object"
       },
+      "ModelSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "default": "",
+            "maxLength": 60,
+            "title": "Alias",
+            "type": "string"
+          },
+          "context_window": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 2147483647,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Window"
+          },
+          "max_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 2147483647,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tokens"
+          },
+          "thinking_levels": {
+            "items": {
+              "enum": [
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "title": "Thinking Levels",
+            "type": "array"
+          },
+          "default_thinking_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "omit",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Thinking Level"
+          },
+          "thinking_protocol": {
+            "default": "legacy",
+            "enum": [
+              "legacy",
+              "adaptive"
+            ],
+            "title": "Thinking Protocol",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "send",
+              "omit"
+            ],
+            "title": "Reasoning Effort",
+            "type": "string"
+          },
+          "supports_images": {
+            "default": false,
+            "title": "Supports Images",
+            "type": "boolean"
+          },
+          "supports_documents": {
+            "default": false,
+            "title": "Supports Documents",
+            "type": "boolean"
+          },
+          "available_for_subagents": {
+            "default": false,
+            "title": "Available For Subagents",
+            "type": "boolean"
+          },
+          "native_web_search": {
+            "default": false,
+            "title": "Native Web Search",
+            "type": "boolean"
+          },
+          "fast_mode": {
+            "default": false,
+            "title": "Fast Mode",
+            "type": "boolean"
+          },
+          "allow_empty_thinking_signature": {
+            "default": false,
+            "title": "Allow Empty Thinking Signature",
+            "type": "boolean"
+          }
+        },
+        "title": "ModelSettings",
+        "type": "object"
+      },
       "ModelListInput": {
         "additionalProperties": false,
         "properties": {
@@ -20012,6 +20249,16 @@
       "AddProfile": {
         "additionalProperties": false,
         "properties": {
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "maxLength": 200,
             "minLength": 1,
@@ -20065,6 +20312,25 @@
           "model_name"
         ],
         "title": "AddProfile",
+        "type": "object"
+      },
+      "EditProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "lock_version": {
+            "exclusiveMinimum": 0,
+            "title": "Lock Version",
+            "type": "integer"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ModelSettings"
+          }
+        },
+        "required": [
+          "lock_version",
+          "settings"
+        ],
+        "title": "EditProfile",
         "type": "object"
       },
       "UpdateTarget": {
@@ -23542,13 +23808,6 @@
               }
             ],
             "title": "Context Hash"
-          },
-          "context_chars": {
-            "default": 64000,
-            "maximum": 120000,
-            "minimum": 4096,
-            "title": "Context Chars",
-            "type": "integer"
           },
           "tools": {
             "default": false,
@@ -27477,6 +27736,51 @@
           "next_cursor"
         ]
       },
+      "ModelProfileInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lock_version": {
+            "type": "integer"
+          },
+          "model_name": {
+            "type": "string"
+          },
+          "input_price": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_price": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ModelSettings"
+          }
+        },
+        "required": [
+          "id",
+          "lock_version",
+          "model_name",
+          "input_price",
+          "output_price",
+          "currency",
+          "settings"
+        ]
+      },
       "ConnectionInfo": {
         "type": "object",
         "properties": {
@@ -27518,45 +27822,7 @@
           "profiles": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "lock_version": {
-                  "type": "integer"
-                },
-                "model_name": {
-                  "type": "string"
-                },
-                "input_price": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "output_price": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "currency": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "id",
-                "lock_version",
-                "model_name",
-                "input_price",
-                "output_price",
-                "currency"
-              ]
+              "$ref": "#/components/schemas/ModelProfileInfo"
             }
           }
         },
@@ -29202,12 +29468,35 @@
           },
           "preview_id": {
             "type": "string"
+          },
+          "target": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": "string"
+              },
+              "model_name": {
+                "type": "string"
+              },
+              "settings": {
+                "$ref": "#/components/schemas/ModelSettings"
+              }
+            },
+            "required": [
+              "endpoint",
+              "model_name",
+              "settings"
+            ]
           }
         },
         "required": [
           "order_version",
           "sources",
-          "preview_id"
+          "preview_id",
+          "target"
         ]
       },
       "AnswerResult": {
