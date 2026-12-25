@@ -229,6 +229,9 @@ def _authorization(uid, pid, refs, targets):
                 m.StyleProfile, owner_id=uid, project_id=pid, id=refs["style_profile_id"]
             ).lock_version
         )
+    # 核准范围包含本轮固定提示词。旧 Worker 无法复核新快照，因此会在外发前拒绝。
+    if "planning_prompt" in refs:
+        state.append(["planning_prompt", refs["planning_prompt"]])
     return digest(state)
 
 

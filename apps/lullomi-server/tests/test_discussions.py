@@ -8,8 +8,11 @@ from django.db import connection, connections, transaction
 from django.test import Client
 
 from adapters import provider
+from common.db import encode
+from domains import discussions
 from domains import models as m
 from tests.conftest import Author
+from worker import engine, planning_agent
 from worker.engine import tick
 
 URL = "/me/book-discussions"
@@ -63,6 +66,7 @@ def test_conversation_then_confirm(chat):
     two = a.call("POST", URL, data, 202)
     a.call("POST", URL, data, 409)
     assert tick() and len(a.calls) == 2
+    assert [call["prompt"] for call in a.calls] == [discussions.PROMPT] * 2
     assert a.calls[1]["history"] == [{"question": "信来自未来", "reply": "信是谁寄的？"}]
     assert "海港的故事" not in str(a.calls[1]) and "灯下" not in str(a.calls[1])
     last = URL + "/" + two["task_id"]
@@ -285,6 +289,225 @@ def configure_context(a, window, output):
     a.turn["profile_version"] = updated["lock_version"]
 
 
+@pytest.mark.parametrize("prompt", [discussions.COMPACT_PROMPT, discussions.PROMPT])
+def test_planning_prompt_contains_all_prohibited_behaviors(prompt):
+    assert "你叫「叙白」" in prompt and "知墨" not in prompt
+    heading = "# 十四、禁止行为"
+    assert prompt.count(heading) == 1
+    section = prompt.split(heading, 1)[1].strip().split("\n\n", 1)[0]
+    rules = section.splitlines()
+    assert len(rules) == 20
+    assert all(rule.startswith(f"{i}. ") for i, rule in enumerate(rules, 1))
+    assert "候选创意当作正式设定" in rules[4]
+    assert "作者可见的回复" in rules[14]
+    assert "转为正文创作" in rules[18]
+    assert "打断有价值的灵感讨论" in rules[19]
+    assert "只输出 JSON 对象" in prompt
+    if prompt == discussions.PROMPT:
+        assert all(
+            f"\n# {chapter}、" in prompt
+            for chapter in [
+                "一",
+                "二",
+                "三",
+                "四",
+                "五",
+                "六",
+                "七",
+                "八",
+                "九",
+                "十",
+                "十一",
+                "十二",
+                "十三",
+                "十四",
+                "十五",
+                "十六",
+            ]
+        )
+        assert "## 35. 后续策划计划" in prompt
+    else:
+        assert "# 十二、完整小说策划书结构" not in prompt
+        assert len(encode(prompt)) <= len(encode(discussions.LEGACY_PROMPT))
+
+
+@pytest.mark.parametrize(
+    ("window", "output", "question"),
+    [(2048, 1024, "abcdefghijkl"), (2048, 1024, "甲" * 186), (8192, 4096, "甲" * 3000)],
+)
+def test_compact_prompt_preserves_legacy_window_requests(chat, window, output, question):
+    configure_context(chat, window, output)
+    data = chat.turn | {"question": question}
+    view = chat.call("POST", URL + "/context/preview", data)
+    assert view["after_chars"] <= view["limit"]
+    task = chat.call("POST", URL, data | {"context_hash": view["context_hash"]}, 202)
+    assert tick()
+    assert (
+        m.Task.objects.get(id=task["task_id"]).input_refs["planning_prompt"]
+        == discussions.COMPACT_PROMPT
+    )
+    assert len(chat.calls) == 1
+    assert len(encode(chat.calls[0])) == view["after_chars"] <= view["limit"]
+
+
+def test_prompt_selection_uses_actual_size_at_threshold(chat):
+    for limit in (32767, 32768):
+        configure_context(chat, limit + 1, 1)
+        data = chat.turn | {
+            "question": "问题" * 10000,
+            "draft": {"作品简介": "简介" * 1500},
+        }
+        view = chat.call("POST", URL + "/context/preview", data)
+        assert view["after_chars"] <= limit
+        task = chat.call("POST", URL, data | {"context_hash": view["context_hash"]}, 202)
+        assert tick()
+        row = m.Task.objects.get(id=task["task_id"])
+        assert row.input_refs["planning_prompt"] == discussions.COMPACT_PROMPT
+        assert chat.calls[-1]["prompt"] == discussions.COMPACT_PROMPT
+        assert view["after_chars"] == len(encode(chat.calls[-1]))
+
+
+def test_prompt_selection_respects_exact_serialized_limit(chat):
+    data = {"question": "潮水把昨天送回来了", "draft": {"作品简介": '有"回声"\n也有静默'}}
+    preview = URL + "/context/preview"
+    full_size = chat.call("POST", preview, chat.turn | data)["after_chars"]
+    for limit, prompt in (
+        (full_size, discussions.PROMPT),
+        (full_size - 1, discussions.COMPACT_PROMPT),
+    ):
+        configure_context(chat, limit + 1, 1)
+        view = chat.call("POST", preview, chat.turn | data)
+        chat.call("POST", URL, chat.turn | data | {"context_hash": view["context_hash"]}, 202)
+        assert tick()
+        assert chat.calls[-1]["prompt"] == prompt
+        assert len(encode(chat.calls[-1])) == view["after_chars"] <= limit
+
+    size = len(encode(chat.calls[-1]))
+    configure_context(chat, size, 1)
+    count = m.Task.objects.count()
+    for path in (preview, URL):
+        error = chat.call("POST", path, chat.turn | data, 413)
+        assert error["code"] == "narrow_selection"
+    assert m.Task.objects.count() == count and not tick() and len(chat.calls) == 2
+
+
+def test_compact_prompt_preserves_recent_turn_when_full_prompt_requires_compaction(chat):
+    configure_context(chat, 16001, 1)
+    chat.answer["reply"] = "潮汐" * 1800
+    first = chat.call("POST", URL, chat.turn, 202)["task_id"]
+    assert tick() and chat.calls[0]["prompt"] == discussions.PROMPT
+
+    data = chat.turn | {"previous_id": first}
+    view = chat.call("POST", URL + "/context/preview", data)
+    assert view["covered"] == 0 and view["summary"] == ""
+    chat.call("POST", URL, data | {"context_hash": view["context_hash"]}, 202)
+    assert tick()
+    assert chat.calls[1]["prompt"] == discussions.COMPACT_PROMPT
+    assert chat.calls[1]["history"] == [
+        {"question": chat.turn["question"], "reply": chat.answer["reply"]}
+    ]
+
+
+@pytest.mark.parametrize("small_window", [False, True])
+def test_queued_discussion_uses_frozen_prompt(chat, monkeypatch, small_window):
+    if small_window:
+        configure_context(chat, 8192, 4096)
+    view = chat.call("POST", URL + "/context/preview", chat.turn)
+    task = chat.call("POST", URL, chat.turn | {"context_hash": view["context_hash"]}, 202)[
+        "task_id"
+    ]
+    frozen = m.Task.objects.get(id=task).input_refs["planning_prompt"]
+    monkeypatch.setattr(discussions, "PROMPT", "后续版本的策划规则")
+    monkeypatch.setattr(discussions, "COMPACT_PROMPT", "后续版本的小窗口规则")
+    assert tick()
+    assert chat.calls[0]["prompt"] == frozen
+    assert len(encode(chat.calls[0])) == view["after_chars"]
+
+
+@pytest.mark.parametrize("long_question", [False, True])
+def test_pre_upgrade_queued_discussion_keeps_original_request(chat, monkeypatch, long_question):
+    def legacy_prepare(refs, rows, old, data, conn, model):
+        view = planning_agent.prepare(
+            refs,
+            rows,
+            old,
+            discussions.LEGACY_PROMPT,
+            data.compact,
+            data.summary,
+            conn.protocol,
+            model,
+        )
+        return refs, view
+
+    data = chat.turn
+    if long_question:
+        configure_context(chat, 32769, 1)
+        data = chat.turn | {"question": "甲" * 20000, "draft": {"作品简介": "乙" * 3000}}
+    with monkeypatch.context() as patch:
+        patch.setattr(discussions, "prepare_prompt", legacy_prepare)
+        view = chat.call("POST", URL + "/context/preview", data)
+        task = chat.call("POST", URL, data | {"context_hash": view["context_hash"]}, 202)
+
+    refs = m.Task.objects.get(id=task["task_id"]).input_refs
+    assert "planning_prompt" not in refs
+    expected = planning_agent.message(refs, [], discussions.LEGACY_PROMPT)
+    assert tick() and len(chat.calls) == 1
+    assert encode(chat.calls[0]) == expected
+    assert len(expected) == view["after_chars"]
+
+
+def test_pre_upgrade_worker_rejects_frozen_discussion_before_external_call(chat, monkeypatch):
+    task = chat.call("POST", URL, chat.turn, 202)
+    authorization = engine._authorization
+
+    def legacy_authorization(uid, pid, refs, targets):
+        return authorization(
+            uid, pid, {k: v for k, v in refs.items() if k != "planning_prompt"}, targets
+        )
+
+    monkeypatch.setattr(engine, "_authorization", legacy_authorization)
+    assert not tick()
+    row = m.Task.objects.get(id=task["task_id"])
+    assert (row.status, row.queue_reason) == ("stale", "authorization_changed")
+    assert not chat.calls and not m.ModelCall.objects.exists()
+
+
+def test_planning_prompt_is_fixed_and_counted_in_preview(chat, monkeypatch):
+    preview = URL + "/context/preview"
+    for field in ("prompt", "planning_prompt", "agent_version_id"):
+        data = chat.turn | {field: str(uuid4())}
+        chat.call("POST", preview, data, 422)
+        chat.call("POST", URL, data, 422)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(discussions, "PROMPT", "旧版策划规则")
+        old = chat.call("POST", preview, chat.turn)
+    chat.call("POST", URL, chat.turn | {"context_hash": old["context_hash"]}, 409)
+    assert not chat.calls and not m.Task.objects.exists()
+
+    view = chat.call("POST", preview, chat.turn)
+    chat.call("POST", URL, chat.turn | {"context_hash": view["context_hash"]}, 202)
+    assert tick() and len(chat.calls) == 1
+    payload = chat.calls[0]
+    assert view["after_chars"] == len(encode(payload))
+    assert payload["question"] == chat.turn["question"]
+    assert payload["prompt"] == discussions.PROMPT
+    assert "小说策划师" in payload["prompt"]
+    assert "已确认、暂定、候选、已废弃" in payload["prompt"]
+    assert all(
+        section in payload["prompt"]
+        for section in (
+            "世界观构建",
+            "力量体系与金手指设计",
+            "人物塑造",
+            "商业网络小说策划能力",
+            "完整小说策划书结构",
+            "十四、禁止行为",
+        )
+    )
+    assert all(key in payload["prompt"] for key in discussions.KEYS)
+
+
 def test_book_discussion_inherits_window_and_switches_models(chat):
     a = chat
     preview = URL + "/context/preview"
@@ -296,6 +519,9 @@ def test_book_discussion_inherits_window_and_switches_models(chat):
     task = a.call("POST", URL, a.turn | {"context_hash": view["context_hash"]}, 202)
     assert m.Task.objects.get(id=task["task_id"]).input_refs["context_chars"] == 868928
     assert tick()
+    assert a.calls[0]["prompt"] == discussions.PROMPT
+    assert "# 十二、完整小说策划书结构" in a.calls[0]["prompt"]
+    assert view["after_chars"] == len(encode(a.calls[0]))
     path = "/connections/" + a.call("GET", "/connections")["items"][0]["id"] + "/profiles"
     other = a.call(
         "POST",
@@ -311,6 +537,13 @@ def test_book_discussion_inherits_window_and_switches_models(chat):
     assert a.call("POST", preview, data)["limit"] == 4096
     a.call("POST", URL, data | {"question": "甲" * 5000}, 413)
     assert len(a.calls) == 1 and m.Task.objects.count() == 1
+    small = a.call("POST", preview, data)
+    a.call("POST", URL, data | {"context_hash": small["context_hash"]}, 202)
+    assert tick() and len(a.calls) == 2
+    payload = a.calls[-1]
+    assert small["after_chars"] == len(encode(payload)) <= 4096
+    assert payload["prompt"] == discussions.COMPACT_PROMPT
+    assert payload["history"] and "只输出 JSON 对象" in payload["prompt"]
 
 
 def test_context_checkpoint_branch_and_tool_boundaries(chat, monkeypatch):
@@ -362,6 +595,10 @@ def test_context_checkpoint_branch_and_tool_boundaries(chat, monkeypatch):
     assert detail["status"] == "completed" and len(detail["turns"]) == 5
     assert detail["draft"]["主角与目标"] == "船长" and detail["tools"][0]["matches"] == 1
     assert len(calls) == 2 and detail["usage"][-1]["output_tokens"] == 2
+    for request in calls:
+        payload = json.loads(request.messages[1]["content"])
+        assert payload["prompt"] == discussions.COMPACT_PROMPT
+        assert payload["history"][-1]["question"] == "决定第3次去灯塔"
     fork = chat.turn | {"previous_id": ids[1], "mode": "fork", "compact": True}
     assert chat.call("POST", preview_url, fork)["covered"] == 1
     chat.call("POST", URL, fork, 202)
