@@ -831,3 +831,21 @@ def test_stream_merges_outer_and_nested_usage(protocol, layout, settings, monkey
         "USD",
         Decimal(str(cost)),
     )
+
+
+@pytest.mark.parametrize("protocol", ["google_generative_ai", "google_vertex"])
+def test_private_thought_is_not_a_reply(monkeypatch, settings, protocol):
+    events = [
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"thought": True, "text": "internal"}, {"text": "visible"}]
+                    },
+                    "finishReason": "STOP",
+                }
+            ]
+        }
+    ]
+    result, _, deltas = run_stream(monkeypatch, settings, protocol, events)
+    assert result[0] == "visible" and deltas == ["visible"]

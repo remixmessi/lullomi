@@ -16827,6 +16827,568 @@
         ]
       }
     },
+    "/api/v1/me/book-discussions/context/preview": {
+      "post": {
+        "operationId": "domains_discussions_preview_discussion",
+        "summary": "Preview Discussion",
+        "parameters": [
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionContext"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/book-discussions/{task_id}/stop": {
+      "post": {
+        "operationId": "domains_discussions_stop_discussion",
+        "summary": "Stop Discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionStopped"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopDiscussion"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/book-discussions/{task_id}": {
+      "delete": {
+        "operationId": "domains_discussions_remove_discussion",
+        "summary": "Remove Discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionRemoval"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "domains_discussions_conversation",
+        "summary": "Conversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "in": "query",
+            "name": "via_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Via Id"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/book-discussions/{task_id}/queue": {
+      "post": {
+        "operationId": "domains_discussions_queue_discussion",
+        "summary": "Queue Discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingQuestions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscussionQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/book-discussions": {
+      "post": {
+        "operationId": "domains_discussions_discuss",
+        "summary": "Discuss",
+        "parameters": [
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "domains_discussions_recent",
+        "summary": "Recent",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "default": 0,
+              "title": "Cursor",
+              "type": "integer"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/book-discussions/{task_id}/events": {
+      "get": {
+        "operationId": "domains_discussions_events",
+        "summary": "Events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按 seq 升序发送，Last-Event-ID 指定最后已收到的序号。",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/book-discussions/{task_id}/confirm": {
+      "post": {
+        "operationId": "domains_discussions_confirm_book",
+        "summary": "Confirm Book",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "X-CSRFToken",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmBook"
+              }
+            }
+          },
+          "required": true
+        },
+        "security": [
+          {
+            "DeviceAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects": {
       "get": {
         "operationId": "domains_api_projects",
@@ -22896,6 +23458,285 @@
         "title": "Redo",
         "type": "object"
       },
+      "ConversationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "model_profile_id": {
+            "format": "uuid",
+            "title": "Model Profile Id",
+            "type": "string"
+          },
+          "endpoint_version": {
+            "title": "Endpoint Version",
+            "type": "integer"
+          },
+          "profile_version": {
+            "title": "Profile Version",
+            "type": "integer"
+          },
+          "previous_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Id"
+          },
+          "via_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Id"
+          },
+          "mode": {
+            "default": "continue",
+            "enum": [
+              "continue",
+              "fork",
+              "steer"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "compact": {
+            "default": false,
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4800,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "context_hash": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Hash"
+          },
+          "context_chars": {
+            "default": 64000,
+            "maximum": 120000,
+            "minimum": 4096,
+            "title": "Context Chars",
+            "type": "integer"
+          },
+          "tools": {
+            "default": false,
+            "title": "Tools",
+            "type": "boolean"
+          },
+          "queued_index": {
+            "anyOf": [
+              {
+                "maximum": 4,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued Index"
+          },
+          "queue_version": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Version"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft"
+          },
+          "locked": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 17,
+            "title": "Locked",
+            "type": "array"
+          }
+        },
+        "required": [
+          "question",
+          "model_profile_id",
+          "endpoint_version",
+          "profile_version"
+        ],
+        "title": "ConversationInput",
+        "type": "object"
+      },
+      "StopDiscussion": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_generation": {
+            "minimum": 1,
+            "title": "Expected Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_generation"
+        ],
+        "title": "StopDiscussion",
+        "type": "object"
+      },
+      "DiscussionQueue": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "minimum": 0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "questions": {
+            "items": {
+              "maxLength": 20000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expected_version",
+          "questions"
+        ],
+        "title": "DiscussionQueue",
+        "type": "object"
+      },
+      "ConfirmBook": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "synopsis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synopsis"
+          },
+          "genre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Genre"
+          },
+          "language": {
+            "default": "zh-Hans",
+            "enum": [
+              "zh-Hans",
+              "zh-Hant",
+              "en",
+              "ja",
+              "ko"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "cover_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Base64"
+          },
+          "word_target": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word Target"
+          },
+          "guide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Guide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ConfirmBook",
+        "type": "object"
+      },
       "ProjectIn": {
         "additionalProperties": false,
         "properties": {
@@ -24656,6 +25497,436 @@
           "status",
           "selection",
           "adoption"
+        ]
+      },
+      "DiscussionReceipt": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      },
+      "DiscussionRemoval": {
+        "type": "object",
+        "properties": {
+          "removed_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "removed_ids"
+        ]
+      },
+      "ConversationSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lock_version": {
+            "type": "integer"
+          },
+          "question": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "lock_version",
+          "question",
+          "status",
+          "title",
+          "created_at"
+        ]
+      },
+      "ConversationPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
+      },
+      "DiscussionStopped": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "generation"
+        ]
+      },
+      "PendingQuestions": {
+        "type": "object",
+        "properties": {
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "queue_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "questions",
+          "queue_version"
+        ]
+      },
+      "DiscussionContext": {
+        "type": "object",
+        "properties": {
+          "covered": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "before_chars": {
+            "type": "integer"
+          },
+          "after_chars": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "context_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "covered",
+          "summary",
+          "before_chars",
+          "after_chars",
+          "limit",
+          "context_hash"
+        ]
+      },
+      "DiscussionTool": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "matches": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tool",
+          "turn",
+          "matches"
+        ]
+      },
+      "DiscussionUsage": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "basis": {
+            "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "input_tokens",
+          "output_tokens",
+          "amount",
+          "basis",
+          "currency"
+        ]
+      },
+      "BookDirection": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "DiscussionFollowUp": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "minItems": 2,
+            "maxItems": 6,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "prompt",
+          "options"
+        ]
+      },
+      "ConversationTurn": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string"
+          },
+          "reply": {
+            "type": "string"
+          },
+          "directions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookDirection"
+            }
+          },
+          "follow_up": {
+            "$ref": "#/components/schemas/DiscussionFollowUp"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "reply",
+          "directions"
+        ]
+      },
+      "InterruptedTurn": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "status"
+        ]
+      },
+      "Conversation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationTurn"
+            }
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "last_seq": {
+            "type": "integer"
+          },
+          "partial": {
+            "type": "string"
+          },
+          "interrupted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InterruptedTurn"
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscussionTool"
+            }
+          },
+          "usage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscussionUsage"
+            }
+          },
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiscussionContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lookup": {
+            "type": "boolean"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "queue_version": {
+            "type": "integer"
+          },
+          "model_profile_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "draft": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "question",
+          "turns",
+          "generation",
+          "last_seq",
+          "partial",
+          "interrupted",
+          "reason",
+          "tools",
+          "usage",
+          "context",
+          "lookup",
+          "questions",
+          "queue_version",
+          "model_profile_id",
+          "created_at",
+          "draft",
+          "locked",
+          "next_id",
+          "project_id"
         ]
       },
       "TaskSnapshot": {

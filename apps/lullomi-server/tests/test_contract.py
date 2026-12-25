@@ -134,7 +134,11 @@ def test_transport_contracts():
                 uploads.append(path)
                 assert media["schema"]["required"] == ["file"]
                 assert media["schema"]["properties"]["file"]["format"] == "binary"
-    assert sorted(streams) == ["domains_studies_events", "domains_tasks_events"]
+    assert sorted(streams) == [
+        "domains_discussions_events",
+        "domains_studies_events",
+        "domains_tasks_events",
+    ]
     assert len(uploads) == 7
     assert "/api/v1/skills/preview" in uploads
 

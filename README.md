@@ -41,7 +41,17 @@ chmod 600 config.conf
 
 ### 准备数据库
 
-在 PostgreSQL 上创建专用空库，将库的所有者设为 `config.conf` 中的 `username`。从仓库根目录开始，将示例连接参数替换为 `[database]` 中的实际值。密码通过 `.pgpass` 或当前终端的 `PGPASSWORD` 提供。若配置了 `sslmode`，相应修改 `PGSSLMODE`。每个库选择下方一种初始化方式。
+当前数据库版本为 **0005**。按建库方式选择一条路径，**不要顺序执行 `sql/` 里的所有文件**。
+
+| 你的数据库 | 需要执行的操作 |
+| --- | --- |
+| 新用户，使用专用空库 | 推荐直接执行一次[全量 SQL](sql/01-lullomi-schema.sql)，已包含 0005，无需再执行增量 |
+| 老用户，已执行上一版 0004 全量 SQL | 只执行[0004 → 0005 增量 SQL](sql/02-upgrade-0004-to-0005.sql)，[升级前先停写并备份](#已有库增量升级) |
+| 早期站点，Django 只登记到 0002，随后手动执行过旧版 05、06，结构已到 0004 | 按[旧库核对步骤](#已有库增量升级)确认后也只执行[增量 02](sql/02-upgrade-0004-to-0005.sql)，保留原迁移记录 |
+| 手动库已到 0005 | 无需执行 SQL |
+| Django 管理的库或默认 Compose 部署 | 继续[使用 Django 迁移](#使用-django-迁移)，不要混用手动 SQL |
+
+新装时在 PostgreSQL 上创建专用空库，将库的所有者设为 `config.conf` 中的 `username`。升级时连接原库。下方命令均从仓库根目录开始，将示例连接参数替换为 `[database]` 中的实际值。密码通过 `.pgpass` 或当前终端的 `PGPASSWORD` 提供。若配置了 `sslmode`，相应修改 `PGSSLMODE`。
 
 ~~~sh
 export PGHOST=db.example.com PGPORT=5432 PGDATABASE=lullomi PGUSER=lullomi
@@ -50,7 +60,7 @@ export PGSSLMODE=prefer
 
 #### 全新库手动执行 SQL
 
-**原生部署推荐直接执行 [全量建库 SQL](sql/01-lullomi-schema.sql)。** 脚本一次初始化专用空库，对应当前业务迁移 `domains.0004_agent_definition`，包含业务表、Django 框架表、索引、约束、触发器，以及系统服务身份和默认站点策略。请用数据库所有者连接，目标库须保留默认的 `public` schema。从仓库根目录执行，先核对连接目标。
+**原生部署推荐直接执行 [全量建库 SQL](sql/01-lullomi-schema.sql)。** 脚本一次初始化专用空库，对应当前业务迁移 `domains.0005_personal_discussion`，包含业务表、Django 框架表、索引、约束、触发器，以及系统服务身份和默认站点策略。请用数据库所有者连接，目标库须保留默认的 `public` schema。从仓库根目录执行，先核对连接目标。
 
 ~~~sh
 psql -X -c '\conninfo'
@@ -73,7 +83,41 @@ psql -X -v ON_ERROR_STOP=1 -c "
 
 全新库预期有 `101` 张业务表、`6` 张框架表、`1` 个服务账号和 `1` 条站点策略。会话、限流记录和智能体定义均为 `0`。核对后即可启动整站。
 
-手动初始化的库保留空的 Django 迁移记录表，后续按版本说明执行增量 SQL。[数据库设计与约束验证](doc/03-数据库详细设计.md#8-设计验证与后续迁移)
+使用全量 SQL 建库的站点，Django 迁移记录表保持为空。新装和升级均无需执行 [doc/数据库设计/](doc/数据库设计/) 中的设计或验证 SQL。
+
+#### 已有库增量升级
+
+已执行旧版全量 SQL 的用户，按[数据库变更记录](#数据库变更记录)从当前版本逐步升级。每步核对成功后再执行下一步。**不要重跑全量 SQL**。本次从 0004 升至 0005 只需一个增量文件。
+
+1. 等待任务完成，按[已有站点升级流程](deploy/README.md#用脚本更新已有站点)停止写入，备份数据库和附件并验证可恢复。取得新版代码，暂不启动服务。
+2. 核对连接与版本。0004 应有智能体表、任务事件索引和已验证的 `task_check2`。若只有已验证的 `ck_task_scope`，跳过本次增量。若策划发送提示需要升级到 0005，也请先做这一步。
+
+~~~sh
+psql -X -c '\conninfo'
+psql -X -v ON_ERROR_STOP=1 -c "
+  SELECT (SELECT count(*) FROM public.django_migrations) AS migrations,
+         ARRAY(SELECT name FROM public.django_migrations WHERE app = 'domains' ORDER BY name) AS domains,
+         to_regclass('lullomi.agent_definition') AS agent_table,
+         to_regclass('lullomi.ix_task_event_owner_started') AS event_index,
+         conname, convalidated
+  FROM pg_constraint WHERE conrelid = 'lullomi.task'::regclass
+    AND conname IN ('task_check2', 'ck_task_scope');"
+~~~
+
+   - **上版全量库**的 `migrations` 为 0。
+   - **早期转为手动维护的库**允许保留 `0001_initial` 和 `0002_rate_limit_bucket` 两条业务迁移记录。必须确认随后已经手动完成限流审计和智能体主表拆分（历史脚本 05、06），并继续由人工管理。增量会检查相关索引、触发器和外键，保留原迁移记录。不要重跑历史脚本或直接执行 `migrate`。
+   - 其他情况先核对[建库与升级方式](deploy/README.md#用脚本更新已有站点)，勿删除或跳过迁移记录。
+
+3. 确认是 0004 手动库后，使用数据库所有者执行以下命令。升级会锁定任务表并校验已有记录。脚本在单个事务内执行，出错会回滚。遇到错误请保持停写并检查版本和冲突数据。
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 -f sql/02-upgrade-0004-to-0005.sql
+psql -X -v ON_ERROR_STOP=1 -c "
+  SELECT conname, convalidated FROM pg_constraint
+  WHERE conrelid = 'lullomi.task'::regclass AND conname IN ('task_check2', 'ck_task_scope');"
+~~~
+
+4. 仅返回 `ck_task_scope | t` 且升级成功后，启动新版 API、Worker 和 Web。手动库无需导出迁移或补记迁移历史。
 
 #### 使用 Django 迁移
 
@@ -90,7 +134,15 @@ psql -X -v ON_ERROR_STOP=1 -c "
 )
 ~~~
 
-**已有站点升级。** 先停机、备份并校验，再按当前数据库的管理方式应用目标版本的增量变更。已经完成 `0003` 的手动库可按 [06 智能体拆分 SQL](doc/数据库设计/06-智能体主表拆分-执行.sql) 升级到当前版本。[已有站点升级流程](deploy/README.md#用脚本更新已有站点)
+已有 Django 库按[部署说明](deploy/README.md#用脚本更新已有站点)先停写、备份并核对迁移计划。
+
+#### 数据库变更记录
+
+| 起止版本 | 变更与影响 | 新装 | 旧版手动库升级 |
+| --- | --- | --- | --- |
+| 0004 → 0005（建书前策划对话） | [0005_personal_discussion](apps/lullomi-server/domains/migrations/0005_personal_discussion.py) 替换 `lullomi.task` 的归属约束并更新表注释。允许已确认发送的个人策划任务，无新增表、列或初始化数据 | [全量 0005](sql/01-lullomi-schema.sql) | [增量 02](sql/02-upgrade-0004-to-0005.sql)，兼容上版全量库及登记到 0002 后手动升至 0004 的旧库。只执行一次，按[升级步骤](#已有库增量升级)核对 `ck_task_scope` |
+
+回退 0005 前先停写。尚无 `personal` 任务时可按[回退步骤](deploy/README.md#回退数据库版本-0005)恢复旧约束和注释。已有个人任务时保留当前库，用升级前备份和匹配代码在隔离库恢复，核对备份后的新增数据再切换。
 
 ### 整站启动
 

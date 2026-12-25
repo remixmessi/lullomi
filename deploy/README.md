@@ -56,14 +56,56 @@ password = 填写数据库密码
 四条命令都不检查数据库版本、迁移状态或备份工具，不执行 SQL、备份、校验或迁移。`update` 在快进拉取后会直接启动。无需变更数据库时可直接使用。涉及数据库变更时请分步操作，给人工执行脚本留出时间。
 
 1. 核对目标版本和数据库变更清单，等在途任务完成，执行 `./lullomi.sh stop`。由部署人员备份数据库与附件并核验，核验失败时停止升级。
-2. 取得目标代码。Git 克隆可单独执行 `git pull --ff-only`。按版本说明手动执行尚未应用的数据库脚本，核对结构和变更记录。Django 管理的库由部署人员单独执行对应迁移。不要对同一变更重复执行 SQL 和迁移。
-3. 核对通过后运行 `./lullomi.sh start`。拉取或构建失败不会自动回滚数据库。需要回退时使用已核验的恢复点、原密钥和匹配版本，在隔离环境恢复并核对后再切换。
+2. 取得目标代码。Git 克隆可单独执行 `git pull --ff-only`。核对库的实际版本和管理方式，按下文选择一条路径。已有库不能重跑根目录 `sql/` 的全量初始化。`doc/数据库设计/` 中的设计和验证 SQL 不参与部署。
+3. 核对通过后运行 `./lullomi.sh start`，同步更新 API、Worker 和 Web。拉取或构建失败不会自动回滚数据库。需要回退时使用已核验的恢复点、原密钥和匹配版本，在隔离环境恢复并核对后再切换。
 
-**从 0002 升级限流表**　手动管理的三列限流表只执行一次 [SQL 05](../doc/数据库设计/05-限流审计与任务轮转-执行.sql)。Django 管理的库通常走 `domains.0003_review_controls`。两个路径都保留旧键、窗口和次数。执行期间需停 API 与 Worker，建索引会占用任务事件表的写锁。回退时与旧代码配套，按数据库管理方式使用脚本末尾反向事务或迁回 0002，新增审计信息会丢失。
+**Django 管理的库**　在 `apps/lullomi-server/` 按[后端配置](../apps/lullomi-server/README.md#检查与启动)连接目标库，核对 `uv run --locked python manage.py migrate --plan` 后执行 `uv run --locked python manage.py migrate --noinput`。再查计划确认没有待应用迁移。
 
-如果原先由 Django 管理的库已经手动执行 05，脚本不会登记 Django 迁移历史。再次运行自动迁移或启动 Compose 前，先核对当前库、0002 记录、05 的全部结构和约束，确认计划中仅需登记已执行的这一步。仅在上述核对一致且 0003 尚未登记时，部署人员才可用 `python manage.py migrate domains 0003_review_controls --fake` 补记并复核计划。纯手动库不需要此步骤。未确认一致时不要跳过迁移或重复执行 05。
+**手动管理的库**　按[数据库变更记录](../README.md#数据库变更记录)从当前版本逐个执行尚未应用的增量 SQL。上一版全量库对应 0004，迁移历史为空。早期由 Django 建库、业务迁移仅登记 0001 和 0002、再手动执行历史 05 和 06 的站点也可继续按手动方式升级。两类库都需按[升级步骤](../README.md#已有库增量升级)核对连接、限流审计、智能体主表和任务约束，再在仓库根目录只执行[0004 → 0005](../sql/02-upgrade-0004-to-0005.sql)。此增量只需 PostgreSQL 客户端，保留已有迁移历史。缺少 0004 结构时不能直接套用。
+
+~~~sh
+psql -X -v ON_ERROR_STOP=1 -f sql/02-upgrade-0004-to-0005.sql
+psql -X -v ON_ERROR_STOP=1 -c "SELECT conname, convalidated FROM pg_constraint WHERE conrelid='lullomi.task'::regclass AND conname IN ('task_check2', 'ck_task_scope')"
+~~~
+
+预期仅返回 `ck_task_scope | t`。重复运行、迁移历史不符、旧库缺少必要结构或存量任务不符合新约束时脚本会退出并回滚。核对版本和数据，升级成功后才能启动新版服务。
+
+**旧版限流表**　迁移 0003 保留旧键、窗口和次数。建索引会占用任务事件表的写锁。回退到 0002 时新增审计信息会丢失。历史记录中的 05 指当时的限流审计和任务轮转 SQL，对应 Django 0003。
+
+以下补登记说明只适用于仍由 Django 管理且仅手工执行过 05 的旧库。已经手动完成 05、06 并选择继续手动升级的库无需补登记，不要直接切换到自动迁移。历史脚本不会登记 Django 迁移历史。再次运行自动迁移或启动 Compose 前，先核对当前库、0002 记录、05 的全部结构和约束，确认计划中仅需登记已执行的这一步。仅在上述核对一致且 0003 尚未登记时，部署人员才可用 `python manage.py migrate domains 0003_review_controls --fake` 补记并复核计划。纯手动库不需要此步骤。未确认一致时不要跳过迁移或重复执行 05。
 
 Worker 的计划备份和站点内手动备份独立运行。启用这些功能时，部署人员需在应用 PATH 中提供兼容的 `pg_dump`，也可使用已有的 `var/native/pg-client/bin` 私有目录。备份工具的版本与可用性由部署人员确认。
+
+### 回退数据库版本 0005
+
+先停写并核验备份。若 `SELECT count(*) FROM lullomi.task WHERE scope = 'personal';` 返回非零，旧约束无法接纳这些任务。保留当前库和附件，在隔离环境用升级前备份、密钥与匹配代码恢复，核对备份后产生的数据再决定切换。不得删除对话强行降级。
+
+仅当库仍为 0005 且没有个人任务时，Django 管理库核对反向计划后使用 `python manage.py migrate domains 0004_agent_definition`。手动库需要回退时，在连接原库的 `psql -X -v ON_ERROR_STOP=1` 中执行以下事务。旧约束会再次校验全部任务。失败时回滚并保持停写，成功后核对恢复了 `task_check2` 再启动匹配的旧代码。
+
+~~~sql
+BEGIN;
+SET LOCAL search_path TO pg_catalog;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.django_migrations) AND
+       ARRAY(SELECT name::text FROM public.django_migrations WHERE app = 'domains' ORDER BY name)
+           <> ARRAY['0001_initial', '0002_rate_limit_bucket'] THEN
+        RAISE EXCEPTION 'Django 管理库请使用反向迁移';
+    END IF;
+END;
+$$;
+ALTER TABLE lullomi.task
+    DROP CONSTRAINT ck_task_scope,
+    ADD CONSTRAINT task_check2 CHECK (
+        (scope = 'project' AND project_id IS NOT NULL AND branch_id IS NOT NULL
+         AND study_id IS NULL AND kind <> 'study')
+        OR (scope = 'study' AND project_id IS NULL AND branch_id IS NULL
+            AND study_id IS NOT NULL AND kind = 'study' AND chapter_id IS NULL
+            AND base_revision IS NULL AND flow_version_id IS NULL)
+    );
+COMMENT ON TABLE lullomi.task IS '作品与拆书任务的互斥归属';
+COMMIT;
+~~~
 
 ## 配置与启动
 

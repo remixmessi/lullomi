@@ -957,6 +957,41 @@ class Task(Record):
 
     class Meta:
         db_table = "task"
+        constraints: ClassVar = [
+            models.CheckConstraint(
+                name="ck_task_scope",
+                condition=(
+                    models.Q(
+                        scope="project",
+                        project_id__isnull=False,
+                        branch_id__isnull=False,
+                        study_id=None,
+                    )
+                    & ~models.Q(kind__in=["study", "book_discussion"])
+                    | models.Q(
+                        scope="study",
+                        kind="study",
+                        study_id__isnull=False,
+                        project_id=None,
+                        branch_id=None,
+                        chapter_id=None,
+                        base_revision=None,
+                        flow_version_id=None,
+                    )
+                    | models.Q(
+                        scope="personal",
+                        kind="book_discussion",
+                        project_id=None,
+                        branch_id=None,
+                        study_id=None,
+                        chapter_id=None,
+                        base_revision=None,
+                        flow_version_id=None,
+                        author_confirmed_at__isnull=False,
+                    )
+                ),
+            ),
+        ]
 
 
 class NodeRun(Record):

@@ -3487,6 +3487,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/book-discussions/context/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Discussion */
+        post: operations["domains_discussions_preview_discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/book-discussions/{task_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Discussion */
+        post: operations["domains_discussions_stop_discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/book-discussions/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Conversation */
+        get: operations["domains_discussions_conversation"];
+        put?: never;
+        post?: never;
+        /** Remove Discussion */
+        delete: operations["domains_discussions_remove_discussion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/book-discussions/{task_id}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue Discussion */
+        post: operations["domains_discussions_queue_discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/book-discussions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent */
+        get: operations["domains_discussions_recent"];
+        put?: never;
+        /** Discuss */
+        post: operations["domains_discussions_discuss"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/book-discussions/{task_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Events */
+        get: operations["domains_discussions_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/book-discussions/{task_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Book */
+        post: operations["domains_discussions_confirm_book"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -5326,6 +5447,91 @@ export interface components {
              */
             model_profile_id: string;
         };
+        /** ConversationInput */
+        ConversationInput: {
+            /** Question */
+            question: string;
+            /**
+             * Model Profile Id
+             * Format: uuid
+             */
+            model_profile_id: string;
+            /** Endpoint Version */
+            endpoint_version: number;
+            /** Profile Version */
+            profile_version: number;
+            /** Previous Id */
+            previous_id?: string | null;
+            /** Via Id */
+            via_id?: string | null;
+            /**
+             * Mode
+             * @default continue
+             * @enum {string}
+             */
+            mode: "continue" | "fork" | "steer";
+            /**
+             * Compact
+             * @default false
+             */
+            compact: boolean;
+            /** Summary */
+            summary?: string | null;
+            /** Context Hash */
+            context_hash?: string | null;
+            /**
+             * Context Chars
+             * @default 64000
+             */
+            context_chars: number;
+            /**
+             * Tools
+             * @default false
+             */
+            tools: boolean;
+            /** Queued Index */
+            queued_index?: number | null;
+            /** Queue Version */
+            queue_version?: number | null;
+            /** Draft */
+            draft?: {
+                [key: string]: string;
+            } | null;
+            /** Locked */
+            locked?: string[];
+        };
+        /** StopDiscussion */
+        StopDiscussion: {
+            /** Expected Generation */
+            expected_generation: number;
+        };
+        /** DiscussionQueue */
+        DiscussionQueue: {
+            /** Expected Version */
+            expected_version: number;
+            /** Questions */
+            questions: string[];
+        };
+        /** ConfirmBook */
+        ConfirmBook: {
+            /** Title */
+            title: string;
+            /** Synopsis */
+            synopsis?: string | null;
+            /** Genre */
+            genre?: string | null;
+            /**
+             * Language
+             * @default zh-Hans
+             * @enum {string}
+             */
+            language: "zh-Hans" | "zh-Hant" | "en" | "ja" | "ko";
+            /** Cover Base64 */
+            cover_base64?: string | null;
+            /** Word Target */
+            word_target?: number | null;
+            guide?: components["schemas"]["Guide"] | null;
+        };
         /** ProjectIn */
         ProjectIn: {
             /** Title */
@@ -5797,6 +6003,108 @@ export interface components {
             status: string;
             selection: number[] | null;
             adoption: Record<string, never> | null;
+        };
+        DiscussionReceipt: {
+            /** Format: uuid */
+            task_id: string;
+        };
+        DiscussionRemoval: {
+            removed_ids: string[];
+        };
+        ConversationSummary: {
+            /** Format: uuid */
+            id: string;
+            lock_version: number;
+            question: string;
+            status: string;
+            title: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ConversationPage: {
+            items: components["schemas"]["ConversationSummary"][];
+            next_cursor: number | null;
+        };
+        DiscussionStopped: {
+            status: string;
+            generation: number;
+        };
+        PendingQuestions: {
+            questions: string[];
+            queue_version: number;
+        };
+        DiscussionContext: {
+            covered: number;
+            summary: string;
+            before_chars: number;
+            after_chars: number;
+            limit: number;
+            context_hash: string;
+        };
+        DiscussionTool: {
+            tool: string;
+            turn: number;
+            matches: number;
+        };
+        DiscussionUsage: {
+            model: string;
+            input_tokens: number | null;
+            output_tokens: number | null;
+            amount: string | null;
+            basis: string;
+            currency: string | null;
+        };
+        BookDirection: {
+            title: string;
+            body: string;
+        };
+        DiscussionFollowUp: {
+            prompt: string;
+            options: string[];
+        };
+        ConversationTurn: {
+            /** Format: uuid */
+            id: string;
+            question: string;
+            reply: string;
+            directions: components["schemas"]["BookDirection"][];
+            follow_up?: components["schemas"]["DiscussionFollowUp"];
+        };
+        InterruptedTurn: {
+            /** Format: uuid */
+            id: string;
+            question: string;
+            status: string;
+        };
+        Conversation: {
+            /** Format: uuid */
+            id: string;
+            status: string;
+            question: string;
+            turns: components["schemas"]["ConversationTurn"][];
+            generation: number;
+            last_seq: number;
+            partial: string;
+            interrupted: components["schemas"]["InterruptedTurn"][];
+            reason: string | null;
+            tools: components["schemas"]["DiscussionTool"][];
+            usage: components["schemas"]["DiscussionUsage"][];
+            context: components["schemas"]["DiscussionContext"] | null;
+            lookup: boolean;
+            questions: string[];
+            queue_version: number;
+            /** Format: uuid */
+            model_profile_id: string;
+            /** Format: date-time */
+            created_at: string;
+            draft: {
+                [key: string]: string;
+            };
+            locked: string[];
+            /** Format: uuid */
+            next_id: string | null;
+            /** Format: uuid */
+            project_id: string | null;
         };
         TaskSnapshot: {
             /** Format: uuid */
@@ -16808,6 +17116,324 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegenerationTask"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_preview_discussion: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionContext"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_stop_discussion: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopDiscussion"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionStopped"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_conversation: {
+        parameters: {
+            query?: {
+                via_id?: string | null;
+            };
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_remove_discussion: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+                "If-Match": string;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionRemoval"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_queue_discussion: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscussionQueue"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingQuestions"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_recent: {
+        parameters: {
+            query?: {
+                cursor?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationPage"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_discuss: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionReceipt"];
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_events: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 seq 升序发送，Last-Event-ID 指定最后已收到的序号。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description 业务错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    domains_discussions_confirm_book: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRFToken": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmBook"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Book"];
                 };
             };
             /** @description 业务错误 */

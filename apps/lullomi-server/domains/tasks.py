@@ -232,7 +232,7 @@ def trace(
     )
 
 
-def stream(request, get_task):
+def stream(request, get_task, *, include_delta=True):
     raw = request.headers.get("Last-Event-ID", "0")
     require(raw.isdigit() and len(raw) < 19)
     get_task()
@@ -252,7 +252,10 @@ def stream(request, get_task):
         require(current_device(request), 401)
         one(m.Account, pk=request.user.id)
         t = get_task()
-        return t.status, list(active(m.TaskEvent, task_id=t.id, seq__gt=seq).order_by("seq")[:100])
+        events = active(m.TaskEvent, task_id=t.id, seq__gt=seq)
+        if not include_delta:
+            events = events.exclude(kind="delta")
+        return t.status, list(events.order_by("seq")[:100])
 
     async def chunks():
         seq = int(raw)

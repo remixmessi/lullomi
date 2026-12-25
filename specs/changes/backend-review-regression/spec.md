@@ -22,7 +22,7 @@
 - 代码位于 `apps/lullomi-server` 的 `domains/accounts.py`、`domains/tasks.py`、`worker/engine.py`、`domains/maintenance.py`、`config/`、`common/web.py`、`common/logs.py`、`common/projections.py` 和 `adapters/provider.py`。同目录 `tests/` 保留合成场景。部署配置见 `deploy/`。接口、工作流、安全、验收和交接已同步，Web 仅再生成 `src/shared/api.d.ts` 的协议字段。
 - `python manage.py migrate --noinput`、迁回 `domains 0002`、再次升级保留 `login:fixture` 的原窗口和计数 7。手动库和迁移库经 03 脚本均为 100 表，结构转储对比一致，独立 v1 设计库为 99 表。脚本 05 的正反向语句与 0003 静态比对一致。初验失败明细、复测命令、输入与验证边界见[审核整改复测](../../../doc/15-后端实现与验证记录.md#2026-12-23-审核整改复测)。
 - 定向 pytest 当次 25 项通过，含模型目录与按作者轮转。`tests/process_smoke.py`、`tests.recovery_smoke` 通过。完整 pytest 当次 377 通过、2 失败。修正后只做离线复测，61 项通过，原生配置脚本 21 项通过。最终收集 384 项，完整结果待验。Ruff、编译、Django check、契约导出比对、Web 类型检查、README 示例语法、变更链接、`git diff --check` 通过。`check --deploy` 剩 W004、W008，目标反代和设备、真实模型、SMTP、负载与恢复切换中断另验。
-- 部署者反馈已手动执行 [05](../../../doc/数据库设计/05-限流审计与任务轮转-执行.sql)。未访问目标库。手动库无需重复执行。若原有 Django 迁移历史，按[升级说明](../../../deploy/README.md#用脚本更新已有站点)核对后再启自动迁移。回退需停 API 与 Worker，恢复匹配代码，按管理方式选脚本反向事务或 Django 迁回 0002。两种方式均保留计数，丢失新审计列和轮转索引，完整恢复用经过核验的副本。下一轮获准使用隔离库时先复测下方两项和代理配置下的 HTTP，再重跑全量。
+- 部署者反馈已手动执行 [05](../../../doc/数据库设计/05-限流审计与任务轮转-设计对照.sql)。未访问目标库。手动库无需重复执行。若原有 Django 迁移历史，按[升级说明](../../../deploy/README.md#用脚本更新已有站点)核对后再启自动迁移。回退需停 API 与 Worker，恢复匹配代码，按管理方式选脚本反向事务或 Django 迁回 0002。两种方式均保留计数，丢失新审计列和轮转索引，完整恢复用经过核验的副本。下一轮获准使用隔离库时先复测下方两项和代理配置下的 HTTP，再重跑全量。
 
 ### 全量回归中的 Agent 失败项
 

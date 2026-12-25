@@ -8,6 +8,11 @@ IDEMPOTENT = {
     "templates_install_team",
     "agent_action",
     "compose_plan",
+    "discuss",
+    "stop_discussion",
+    "remove_discussion",
+    "queue_discussion",
+    "confirm_book",
     "redo_plan",
     "rolling",
     "restore_outline",
@@ -121,7 +126,10 @@ class ContractAPI(NinjaAPI):
                     "domains_resources_resource_enable",
                 ):
                     header("If-Match", False)
-                if oid == "domains_api_cancel_empty_import_project":
+                if oid in (
+                    "domains_api_cancel_empty_import_project",
+                    "domains_discussions_remove_discussion",
+                ):
                     header("If-Match")
                 if name in (
                     "write_draft",
@@ -151,7 +159,11 @@ class ContractAPI(NinjaAPI):
                 response = op["responses"]
                 code = next(iter(response))
                 success = response[code]
-                if oid in ("domains_tasks_events", "domains_studies_events"):
+                if oid in (
+                    "domains_tasks_events",
+                    "domains_studies_events",
+                    "domains_discussions_events",
+                ):
                     header("Last-Event-ID", False)
                     success["content"] = {"text/event-stream": {"schema": {"type": "string"}}}
                     success["description"] = "按 seq 升序发送，Last-Event-ID 指定最后已收到的序号。"
@@ -462,6 +474,95 @@ def core_responses(schemas):
         "allowed_actions": array(text),
         "flow_version_id": optional_id,
     }
+    define("DiscussionReceipt", {"task_id": uid})
+    define("DiscussionRemoval", {"removed_ids": array(uid)})
+    paged(
+        "ConversationPage",
+        define(
+            "ConversationSummary",
+            {
+                "id": uid,
+                "lock_version": number,
+                "question": text,
+                "status": text,
+                "title": text,
+                "created_at": {"type": "string", "format": "date-time"},
+            },
+        ),
+    )
+    define("DiscussionStopped", {"status": text, "generation": number})
+    define("PendingQuestions", {"questions": array(text), "queue_version": number})
+    context = define(
+        "DiscussionContext",
+        {
+            "covered": number,
+            "summary": text,
+            "before_chars": number,
+            "after_chars": number,
+            "limit": number,
+            "context_hash": text,
+        },
+    )
+    tool_use = define("DiscussionTool", {"tool": text, "turn": number, "matches": number})
+    usage = define(
+        "DiscussionUsage",
+        {
+            "model": text,
+            "input_tokens": {"type": ["integer", "null"]},
+            "output_tokens": {"type": ["integer", "null"]},
+            "amount": nullable,
+            "basis": text,
+            "currency": nullable,
+        },
+    )
+    direction = define("BookDirection", {"title": text, "body": text})
+    follow_up = define(
+        "DiscussionFollowUp",
+        {
+            "prompt": text | {"minLength": 1, "maxLength": 300},
+            "options": array(text | {"minLength": 1, "maxLength": 120})
+            | {"minItems": 2, "maxItems": 6, "uniqueItems": True},
+        },
+    )
+    turn = define(
+        "ConversationTurn",
+        {
+            "id": uid,
+            "question": text,
+            "reply": text,
+            "directions": array(direction),
+            "follow_up": follow_up,
+        },
+        optional=("follow_up",),
+    )
+    define(
+        "Conversation",
+        {
+            "id": uid,
+            "status": text,
+            "question": text,
+            "turns": array(turn),
+            "generation": number,
+            "last_seq": number,
+            "partial": text,
+            "interrupted": array(
+                define("InterruptedTurn", {"id": uid, "question": text, "status": text})
+            ),
+            "reason": nullable,
+            "tools": array(tool_use),
+            "usage": array(usage),
+            "context": {"anyOf": [context, {"type": "null"}]},
+            "lookup": boolean,
+            "questions": array(text),
+            "queue_version": number,
+            "model_profile_id": uid,
+            "created_at": {"type": "string", "format": "date-time"},
+            "draft": {"type": "object", "additionalProperties": text},
+            "locked": array(text),
+            "next_id": optional_id,
+            "project_id": optional_id,
+        },
+    )
     define("TaskSnapshot", task)
     define(
         "TaskDetail",
@@ -562,6 +663,14 @@ def core_responses(schemas):
             "connections_connection_models_preview": "ConnectionModels",
             "connections_add_profile": "ModelProfileCreated",
             "api_new_project": "Book",
+            "discussions_discuss": "DiscussionReceipt",
+            "discussions_preview_discussion": "DiscussionContext",
+            "discussions_stop_discussion": "DiscussionStopped",
+            "discussions_remove_discussion": "DiscussionRemoval",
+            "discussions_queue_discussion": "PendingQuestions",
+            "discussions_conversation": "Conversation",
+            "discussions_recent": "ConversationPage",
+            "discussions_confirm_book": "Book",
             "api_project": "BookSettings",
             "api_update_project": "BookSettings",
             "api_cancel_empty_import_project": "StatusResult",

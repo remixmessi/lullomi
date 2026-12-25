@@ -1,4 +1,4 @@
--- 适用独立 01 设计库、0001 至 0004 迁移库和对应的手动库（05、06 或 07）。合成记录成功时也回滚。
+-- 适用独立 01 设计库、0001 至 0005 迁移库和对应版本的隔离空库快照。合成记录成功时也回滚。
 -- 遇到异常应立即停止。交互式客户端里若仍处于失败事务，先执行 ROLLBACK。
 BEGIN;
 SET LOCAL search_path TO lullomi, pg_catalog;
@@ -250,6 +250,22 @@ BEGIN
         RAISE EXCEPTION '未授权指定章节就可生成';
     EXCEPTION WHEN check_violation THEN NULL;
     END;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='lullomi.task'::regclass AND conname='ck_task_scope') THEN
+        INSERT INTO task(owner_id,scope,kind,author_confirmed_at,idempotency_key,request_hash,status,input_refs,available_at)
+            VALUES(author_a,'personal','book_discussion',now(),'chat','a','queued','{}',now());
+        BEGIN
+            INSERT INTO task(owner_id,scope,kind,idempotency_key,request_hash,status,input_refs,available_at)
+                VALUES(author_a,'personal','book_discussion','unconfirmed','a','queued','{}',now());
+            RAISE EXCEPTION '未确认即可个人对话';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+        BEGIN
+            INSERT INTO task(owner_id,scope,kind,author_confirmed_at,project_id,branch_id,idempotency_key,request_hash,status,input_refs,available_at)
+                VALUES(author_a,'personal','book_discussion',now(),book,main,'mixed','a','queued','{}',now());
+            RAISE EXCEPTION '个人对话混用了作品';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END IF;
     INSERT INTO task(id,owner_id,scope,study_id,kind,idempotency_key,request_hash,status,input_refs,available_at)
         VALUES(job,author_a,'study',source_book,'study','only','a','completed','{}',now());
     INSERT INTO study_run(id,owner_id,study_id,version_id,task_id,scope,dimensions,config_hash)

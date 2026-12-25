@@ -87,12 +87,12 @@ def submit(uid, params, kind, key, b=None, study=None, chapter=None, rev=None):
         owner_id=uid,
         project_id=b.project_id if b else None,
         branch_id=b.id if b else None,
-        scope="project" if b else "study",
+        scope="personal" if kind == "book_discussion" else ("project" if b else "study"),
         study_id=study,
         kind=kind,
         chapter_id=chapter,
         base_revision=rev,
-        author_confirmed_at=now() if kind == "write" else None,
+        author_confirmed_at=now() if kind in ("write", "book_discussion") else None,
         flow_version_id=params.get("workflow_version_id"),
         idempotency_key=key,
         request_hash=digest(params),
@@ -232,6 +232,9 @@ def validate(t):
         409,
         "authorization_changed",
     )
+    if t.kind == "book_discussion":
+        require(t.scope == "personal" and t.author_confirmed_at, 409, "invalid_scope")
+        return None
     if t.study_id:
         one(m.Study, owner_id=uid, id=t.study_id)
         v = active(m.StudyVersion, owner_id=uid, study_id=t.study_id).order_by("-version").first()
@@ -332,6 +335,14 @@ def locked_task(pk):
     return active(m.Task, id=pk).select_for_update().get()
 
 
+def find_locked_task(pk):
+    # 策划对话可能在派发、模型返回或回收租约前被作者删除。
+    try:
+        return locked_task(pk)
+    except m.Task.DoesNotExist:
+        return None
+
+
 def mark(t, status, reason=None):
     if t.status == "queued" and status in ("paused", "cancelled"):
         # 已被领取者锁定的派发项由它复核代次，避免与领取时的锁顺序冲突。
@@ -371,7 +382,9 @@ def claim(*, can_start=True):
         for n in active(m.NodeRun, status="running", lease_until__lt=now()).order_by("lease_until")[
             :20
         ]:
-            t = locked_task(n.task_id)
+            t = find_locked_task(n.task_id)
+            if t is None:
+                continue
             n.refresh_from_db()
             if n.status != "running" or n.lease_until >= now():
                 continue
@@ -400,8 +413,8 @@ def claim(*, can_start=True):
         )
         if not job:
             return None
-        t = locked_task(job.task_id)
-        if t.status != "queued" or job.event_key.split(":")[1] != str(t.generation):
+        t = find_locked_task(job.task_id)
+        if not t or t.status != "queued" or job.event_key.split(":")[1] != str(t.generation):
             change(job, processed_at=now(), attempt=job.attempt + 1)
             return None
         if sum(running.values()) >= limit:
@@ -457,8 +470,8 @@ def owns_lease(t, n):
 
 
 def current(n):
-    t = locked_task(n.task_id)
-    require(owns_lease(t, n), 409, "stale_lease")
+    t = find_locked_task(n.task_id)
+    require(t and owns_lease(t, n), 409, "stale_lease")
     return t, validate(t)
 
 
@@ -523,12 +536,21 @@ def invoke_once(n, prompt, profile_id=None, guard=None):
             if text is not None:
                 event(task, "delta", {"text": text, "node_run_id": n.id})
 
+    stream = None
+    if t.input_refs.get("stream_version") and t.kind == "book_discussion":
+        from .discussion_stream import DiscussionStream
+
+        stream = DiscussionStream(n)
     usage = {}
     try:
         if conn.protocol == "opencode_go":
-            output, usage = provider.complete(conn, p, prompt, delta, session_id=str(t.id))
+            output, usage = provider.complete(
+                conn, p, prompt, stream or delta, session_id=str(t.id)
+            )
         else:
-            output, usage = provider.complete(conn, p, prompt, delta)
+            output, usage = provider.complete(conn, p, prompt, stream or delta)
+        if stream and isinstance(output, str):
+            stream.flush()
         require(
             (isinstance(prompt, provider.ChatRequest) and isinstance(output, provider.ToolBatch))
             or (isinstance(output, str) and output.strip()),
@@ -550,8 +572,8 @@ def finish_call(n, call, p, status, usage):
         change(call, status=status, **metering(p, usage))
         if status != "completed" and not usage:
             return
-        task = locked_task(n.task_id)
-        if task.status == "running" and task.generation == n.generation:
+        task = find_locked_task(n.task_id)
+        if task and task.status == "running" and task.generation == n.generation:
             event(
                 task,
                 "usage",
@@ -585,6 +607,10 @@ def execute(n):
         from domains.review import execute as review
 
         return review(n, t, b)
+    if t.kind == "book_discussion":
+        from domains.discussions import execute as discuss
+
+        return discuss(n, t)
     if t.kind == "study":
         from domains.studies import execute_study
 
@@ -653,8 +679,8 @@ def run_claimed(n):
         if not isinstance(exc, Problem):
             logging.getLogger(__name__).warning("node=%s error=%s", n.id, reason)
         with actor(SYSTEM):
-            t = locked_task(n.task_id)
-            if not owns_lease(t, n):
+            t = find_locked_task(n.task_id)
+            if not t or not owns_lease(t, n):
                 return True
             uncertain = unresolved_calls(n.task_id, n.generation)
             state = (

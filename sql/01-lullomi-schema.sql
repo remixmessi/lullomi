@@ -1,9 +1,9 @@
--- Lullomi 当前版 PostgreSQL 全量建库脚本（domains.0004_agent_definition）。
+-- Lullomi 当前版 PostgreSQL 全量建库脚本（domains.0005_personal_discussion）。
 -- 结构来自 Django 正式迁移后的隔离空库，使用 pg_dump 16.2 导出。
 -- 以专用空库的所有者执行，数据库须保留默认 public schema。
 -- 执行：psql -X -v ON_ERROR_STOP=1 -f sql/01-lullomi-schema.sql
--- 一次性初始化，出错整笔回滚。核对命令和后续 SQL 升级流程见根目录 README.md。
--- 框架迁移表保留空结构，手动管理的库按版本增量 SQL 升级。
+-- 已包含 0005，安装后无需再运行对应增量。一次性初始化，出错整笔回滚。
+-- 框架迁移表保持为空。旧版手动库仅按根目录 README.md 的版本顺序执行增量 SQL。
 
 BEGIN;
 SET LOCAL search_path TO pg_catalog;
@@ -14895,7 +14895,7 @@ CREATE TABLE lullomi.task (
     available_at timestamp with time zone NOT NULL,
     CONSTRAINT task_check CHECK (((lock_version >= 1) AND (updated_at >= created_at))),
     CONSTRAINT task_check1 CHECK ((((NOT is_deleted) AND (deleted_at IS NULL) AND (deleted_by IS NULL)) OR (is_deleted AND (NOT is_enabled) AND (deleted_at IS NOT NULL) AND (deleted_by IS NOT NULL)))),
-    CONSTRAINT task_check2 CHECK ((((scope = 'project'::text) AND (project_id IS NOT NULL) AND (branch_id IS NOT NULL) AND (study_id IS NULL) AND (kind <> 'study'::text)) OR ((scope = 'study'::text) AND (project_id IS NULL) AND (branch_id IS NULL) AND (study_id IS NOT NULL) AND (kind = 'study'::text) AND (chapter_id IS NULL) AND (base_revision IS NULL) AND (flow_version_id IS NULL)))),
+    CONSTRAINT ck_task_scope CHECK (((branch_id IS NOT NULL AND project_id IS NOT NULL AND scope = 'project' AND study_id IS NULL AND NOT (kind IN ('study', 'book_discussion'))) OR (base_revision IS NULL AND branch_id IS NULL AND chapter_id IS NULL AND flow_version_id IS NULL AND kind = 'study' AND project_id IS NULL AND scope = 'study' AND study_id IS NOT NULL) OR (author_confirmed_at IS NOT NULL AND base_revision IS NULL AND branch_id IS NULL AND chapter_id IS NULL AND flow_version_id IS NULL AND kind = 'book_discussion' AND project_id IS NULL AND scope = 'personal' AND study_id IS NULL))),
     CONSTRAINT task_check3 CHECK (((kind <> 'write'::text) OR ((chapter_id IS NOT NULL) AND (base_revision IS NOT NULL) AND (author_confirmed_at IS NOT NULL)))),
     CONSTRAINT task_check4 CHECK (((base_revision IS NULL) OR (chapter_id IS NOT NULL))),
     CONSTRAINT task_generation_check CHECK ((generation > 0)),
@@ -14907,7 +14907,7 @@ CREATE TABLE lullomi.task (
 -- Name: TABLE task; Type: COMMENT; Schema: lullomi; Owner: -
 --
 
-COMMENT ON TABLE lullomi.task IS '作品与拆书任务的互斥归属';
+COMMENT ON TABLE lullomi.task IS '作品、拆书与建书前个人对话任务的互斥归属';
 
 
 --

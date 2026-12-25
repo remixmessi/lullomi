@@ -7,6 +7,8 @@ let waitForReading:Promise<void>|undefined
 let rejectContinuity=false
 let heldStream: Promise<void> | undefined
 let analysisAttempt=0
+let closedStreams=0
+let continuePlanning: (() => void) | undefined
 const server=createServer(async(req,res)=>{
  let raw='';req.setEncoding('utf8');for await(const chunk of req)raw+=chunk
  const body=JSON.parse(raw)
@@ -26,6 +28,60 @@ const server=createServer(async(req,res)=>{
  else if(input.task==='review'&&input.node==='style')answer=JSON.stringify([{candidate_index:0,check:'文风一致性',comment:'建议保留灯火的意象'}])
  else if(input.task==='review'&&input.node==='continuity')answer='[]'
  else if(input.task==='resource_organize')answer=JSON.stringify({summary:'用雾笛标记潮汐',category:'海港',tags:['旧港','潮汐']})
+ else if (input.task === 'book_discussion' && ['等首字', '等后文'].includes(input.question)) {
+   res.on('close', () => { closedStreams++ })
+   if (input.question === '等后文') {
+     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+     for (const content of ['{"reply":"', '一盏', '灯']) {
+       res.write('data: ' + JSON.stringify({choices:[{delta:{content}}]}) + '\n\n')
+       await new Promise(done=>setTimeout(done,240))
+     }
+   }
+   return
+ }
+ else if (input.task === 'book_discussion' && input.question === '慢慢说') {
+   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+   const chunk = (content: string) => res.write('data: ' + JSON.stringify({choices: [{delta: {content}}]}) + '\n\n')
+   chunk('{"reply":"' + '大海在门外。'.repeat(620))
+   await new Promise(done => setTimeout(done, 240))
+   chunk('潮汐。')
+   await new Promise<void>(resolve => { continuePlanning = resolve; res.on('close', resolve) })
+   chunk('读者还在看前文。"}')
+   res.end('data: [DONE]\n\n')
+   return
+ }
+ else if (input.task === 'book_discussion' && input.question === '寻找邮差' && body.tools) {
+   const call={index:0,id:'call_1',type:'function',function:{name:'search_draft',arguments:JSON.stringify({query:'邮差'})}}
+   res.writeHead(200, {'Content-Type':'text/event-stream'})
+   res.end('data: '+JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n')
+   return
+ }
+ else if(body.messages.at(-1).role==='tool')answer=JSON.stringify({reply:'找到了邮差。',changes:{}})
+ else if (input.task === 'book_discussion' && input.question === '旧灯塔的三十年') {
+   answer = JSON.stringify({
+     reply: [
+       '可以从灯塔熄灭的那一晚写起。三十年前，一艘邮船在岛外失踪。三十年后，岛上最后一个孩子收到了一封从船上寄来的信。',
+       '信封上的邮戳是昨天。',
+       '先让读者和孩子一起找寄信人。孩子去问岛上最后一位邮差，邮差看了看信封，只说，这种蓝色的印泥，已经停用了三十年。',
+       '第一幕 · 一艘没有靠岸的船',
+       '孩子在旧邮局的柜台底下找到一本投递簿。最后一页夹着半张船票，座位号和信封背后那行铅笔字一模一样。',
+       '第二幕 · 被涂掉的名字',
+       '投递簿上每年都有一封退信，地址都指向灯塔。孩子顺着小路走到塔下，门前晾着刚洗过的床单。',
+       '第三幕 · 回信',
+       '孩子要决定是否寄出回信。邮差愿意再跑最后一趟，前提是孩子亲口告诉他，灯塔里到底住着谁。',
+       '灯塔里的住客会改变整个故事的走向。先定下这个人，下一步就能推敲他为什么一直没有离开。',
+     ].join('\n\n'),
+     follow_up: { prompt: '谁住在岛上？', options: ['守塔人', '远洋船员', '无人居住'] },
+   })
+ }
+ else if(input.task==='book_discussion'){
+  const second=input.history.length>0
+  answer=JSON.stringify({
+   reply:second?'她会开着邮船去寻找寄信人。':'是从谁手里收到的信？',
+   directions:second?[]:['旧信','潮汐','守灯人'].map(title=>({title,body:title+'的故事'})),
+   changes:second?{'书名':'明日来信','题材':'悬疑','主角与目标':'船长','作品简介':'从未来寄回的信','全书大纲':'追查来信的秘密','目标字数':'85000'}:{'主角与目标':'邮差','一句话灵感':'一封退回的信'},
+  })
+ }
  else if(input.task==='outline'&&input.input?.startsWith('{')&&input.prompt?.includes('selected')){
   const draft=JSON.parse(input.input);answer=JSON.stringify(draft.selected.map((key:string)=>draft.current?{chapter_id:key,title:'潮落时',body:'归船入港'}:{label:key,body:'潮水已经退去'}))
  }
@@ -65,7 +121,7 @@ const server=createServer(async(req,res)=>{
  res.end('data: {"usage":{"prompt_tokens":20,"completion_tokens":8}}\n\ndata: [DONE]\n\n')
 })
 test.beforeAll(async()=>{await new Promise<void>((resolve,reject)=>server.once('error',reject).listen(18646,'127.0.0.1',resolve))})
-test.afterAll(async()=>{await new Promise<void>(resolve=>server.close(()=>resolve()))})
+test.afterAll(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))})
 test.beforeEach(async({page:p})=>{
  calls.length=0;await start(p);await p.goto('/models');await p.getByLabel('显示名称').fill('本机验证');await p.getByLabel('服务地址').fill('http://127.0.0.1:18646/v1');await p.getByLabel('模型名称').fill('local');await button(p,'保存连接').click();await button(p,'测试连接').click();await expect(p.getByText('模型连接测试通过')).toBeVisible();expect(calls).toEqual(['请回复 OK'])
 })
@@ -424,23 +480,287 @@ test('恢复不含原件的拆书仍可查看报告，不能对读和重新发�
   expect(calls).toHaveLength(2)
 })
 
-test('同一本书的 AI 策划按次确认三套方向，只引用点选的上轮方案', async ({ page: p }) => {
+test('新书策划对话连续追问、锁定、恢复，作者最终确认才建书', async ({ page: p }) => {
+  await p.goto('/new')
+  await p.getByLabel('作品简介（选填）').fill('不主动发送的简介')
+  await button(p, 'AI 对话').click()
+  await expect(p.getByLabel('书名', { exact: true })).toHaveCount(0)
+  const books = async () => (await (await p.request.get('/api/v1/projects')).json()).items
+  const dialog = p.getByRole('dialog')
+  await p.getByLabel('本轮问题').fill('谁给海鸟送了信？')
+  await button(p, '预览').click()
+  await expect(dialog).not.toContainText('不主动发送的简介')
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await button(p, '关闭').click()
+  expect(calls).toHaveLength(1)
+  await button(p, '发送').click()
+  await expect(p.getByText('是从谁手里收到的信？', { exact: true })).toBeVisible({ timeout: 12000 })
+  await expect(p.locator('.discussion .choice')).toHaveCount(3)
+  expect(await books()).toHaveLength(0)
+  expect(JSON.parse(calls[1]).history).toEqual([])
+  await button(p, '核对作品信息').click()
+  await expect(dialog.getByLabel('作品简介')).toHaveValue('不主动发送的简介')
+  await dialog.getByLabel('书名').fill('仅供核对的书名')
+  await button(p, '返回讨论').click()
+  await button(p, '策划草案').click()
+  await button(p, '锁定主角与目标').click()
+  await button(p, '关闭').click()
+  await button(p, '选择旧信').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(p.getByText('她会开着邮船去寻找寄信人。', { exact: true })).toBeVisible({
+    timeout: 12000,
+  })
+  expect(JSON.parse(calls[2]).history).toEqual([
+    { question: '谁给海鸟送了信？', reply: '是从谁手里收到的信？' },
+  ])
+  expect(JSON.parse(calls[2]).question).toContain('旧信的故事')
+  expect(calls[2]).not.toMatch(/潮汐的故事|不主动发送的简介|仅供核对的书名/)
+  expect(JSON.parse(calls[2]).locked).toEqual(['主角与目标'])
+  expect(await books()).toHaveLength(0)
+  await studyCapture(p, 'discussion-desktop')
+  await p.reload()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await button(p, '策划草案').click()
+  await expect(button(p, '解锁主角与目标')).toBeVisible()
+  await button(p, '关闭').click()
+  await button(p, '核对作品信息').click()
+  await expect(dialog.getByLabel('书名', { exact: true })).toHaveValue('明日来信')
+  await expect(dialog.getByLabel('主角与目标', { exact: true })).toHaveValue('邮差')
+  await button(p, '返回讨论').click()
+  expect(await books()).toHaveLength(0)
+  await button(p, '核对作品信息').click()
+  await dialog.getByLabel('书名', { exact: true }).fill('  ')
+  await expect(button(p, '确认创建作品')).toBeDisabled()
+  await dialog.getByLabel('书名', { exact: true }).fill('海鸟来信')
+  await studyCapture(p, 'discussion-review')
+  await button(p, '确认创建作品').click()
+  await expect(p).toHaveURL(/book\/.*tab=outlines/)
+  const items = await books()
+  expect(items).toHaveLength(1)
+  expect(items[0]).toMatchObject({ title: '海鸟来信', genre: '悬疑', synopsis: '从未来寄回的信' })
+  await expect(p.getByText('追查来信的秘密', { exact: true }).first()).toBeVisible()
+  await button(p, '作品概览').click()
+  await expect(p.getByRole('link', { name: '写第一章' })).toBeVisible()
+  await p.getByRole('link', { name: '继续策划' }).click()
+  await expect(p.getByLabel('全书大纲', { exact: true })).toHaveValue('追查来信的秘密')
+  await button(p, '上一步').click()
+  await button(p, '上一步').click()
+  const lead = p.getByLabel('主角与目标', { exact: true })
+  await expect(lead).toHaveValue('邮差')
+  await expect(lead).not.toBeEditable()
+  expect(calls).toHaveLength(3)
+})
+
+test('策划对话从最近记录继续，建书回执丢失和两个标签确认只建一本', async ({ page: p, context }) => {
+  await p.goto('/new?mode=dialogue')
+  await p.getByLabel('本轮问题').fill('海边的旧邮局')
+  await button(p, '发送').click()
+  await expect(button(p, '核对作品信息')).toBeVisible({ timeout: 12000 })
+  const another = await context.newPage()
+  await another.goto('/new?mode=dialogue')
+  await button(another, '海边的旧邮局').click()
+  await expect(another).toHaveURL(p.url())
+  for (const tab of [p, another]) {
+    await button(tab, '核对作品信息').click()
+    await expect(button(tab, '确认创建作品')).toBeDisabled()
+    await tab
+      .getByRole('dialog')
+      .getByLabel('书名')
+      .fill(tab === p ? '旧邮局' : '新邮局')
+  }
+  await button(p, '返回讨论').click()
+  await button(p, '核对作品信息').click()
+  const dialog = p.getByRole('dialog')
+  await expect(dialog.getByLabel('书名')).toHaveValue('旧邮局')
+  await dialog.getByLabel('目标字数').fill('八万')
+  await expect(button(p, '确认创建作品')).toBeDisabled()
+  await dialog.getByLabel('目标字数').fill('80000')
+  const keys: string[] = []
+  await p.route('**/me/book-discussions/*/confirm', async (route) => {
+    keys.push(route.request().headers()['idempotency-key'])
+    if (keys.length === 1) {
+      expect((await route.fetch()).status()).toBe(201)
+      return route.abort()
+    }
+    await route.continue()
+  })
+  await button(p, '确认创建作品').click()
+  await expect(dialog.getByRole('alert')).toContainText('结果不明')
+  await button(another, '确认创建作品').click()
+  await expect(another.getByRole('alert')).toContainText('本轮已有后续操作')
+  await button(p, '确认创建作品').click()
+  await expect(p).toHaveURL(/book\/.*tab=outlines/)
+  expect(keys).toEqual([expect.any(String), keys[0]])
+  const books = await (await p.request.get('/api/v1/projects')).json()
+  expect(books.items).toEqual([expect.objectContaining({ title: '旧邮局' })])
+  expect(calls).toHaveLength(2)
+})
+
+test('策划对话模型读取慢或失败时可编辑预览，刷新后再确认', async ({ page: p }) => {
+  await p.goto('/new')
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await p.route('**/me/book-discussions?cursor=0', async (route) => {
+    await wait
+    await route.continue()
+  })
+  await p.route(
+    '**/api/v1/connections',
+    async (route) => {
+      await wait
+      await route.fulfill({ status: 503, json: { message: '模型列表暂不可读' } })
+    },
+    { times: 1 },
+  )
+  await button(p, 'AI 对话').click()
+  const question = p.getByLabel('本轮问题')
+  const dialog = p.getByRole('dialog')
+  try {
+    await expect(question).toBeEditable()
+    await question.fill('灯塔里住着谁？')
+    await button(p, '预览').click()
+    await expect(dialog).toContainText('正在读取模型')
+    await expect(button(p, '确认发送')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(dialog).toContainText('模型列表暂不可读')
+  await dialog.getByRole('button', { name: '刷新模型' }).click()
+  await expect(dialog).toContainText('127.0.0.1:18646')
+  await expect(dialog).toContainText('灯塔里住着谁？')
+  await expect(button(p, '确认发送')).toBeEnabled()
+  expect(calls).toHaveLength(1)
+})
+
+test('策划对话预览后撤回账号外发，确认时拦截并保留输入', async ({ page: p, context }) => {
+  await p.goto('/new?mode=dialogue')
+  await p.getByLabel('本轮问题').fill('寄信人藏在海岛上')
+  await button(p, '预览').click()
+  const confirm = button(p, '确认发送')
+  await expect(confirm).toBeEnabled()
+  const settings = await context.newPage()
+  await settings.goto('/account')
+  await button(settings, '关闭账号外发').click()
+  await expect(button(settings, '开启账号外发')).toBeVisible()
+  await confirm.click()
+  await expect(p.getByRole('dialog')).toContainText('账号已关闭外发')
+  await expect(confirm).toBeDisabled()
+  await button(p, '关闭').click()
+  await expect(p.getByLabel('本轮问题')).toHaveValue('寄信人藏在海岛上')
+  expect((await (await p.request.get('/api/v1/me/book-discussions')).json()).items).toEqual([])
+  expect(calls).toHaveLength(1)
+})
+
+test('策划对话预览提交丢失回执后直发只取回原任务', async ({ page: p }) => {
+  await p.goto('/new')
+  await button(p, 'AI 对话').click()
+  await p.getByLabel('本轮问题').fill('船上只有一封信。')
+  const keys: string[] = []
+  await p.route('**/me/book-discussions', async (route) => {
+    if (route.request().method() === 'POST') {
+      keys.push(route.request().headers()['idempotency-key'])
+      if (keys.length === 1) {
+        expect((await route.fetch()).ok()).toBeTruthy()
+        return route.abort()
+      }
+    }
+    await route.continue()
+  })
+  await button(p, '预览').click()
+  const dialog = p.getByRole('dialog')
+  await button(p, '确认发送').click()
+  await expect(dialog.getByRole('alert')).toContainText('结果不明')
+  await button(p, '关闭').click()
+  await button(p, '发送').click()
+  await expect(p.locator('.discussion .choice')).toHaveCount(3, { timeout: 12000 })
+  expect(keys).toEqual([expect.any(String), keys[0]])
+  expect(calls).toHaveLength(2)
+  expect((await (await p.request.get('/api/v1/projects')).json()).items).toHaveLength(0)
+})
+
+test('策划对话首次读取进度失败可刷新原任务，不再次发送', async ({ page: p }) => {
+  await p.goto('/new')
+  await p.getByLabel('书名', { exact: true }).fill('海鸟')
+  await button(p, 'AI 对话').click()
+  await p.route(
+    '**/me/book-discussions/*',
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { message: '进度暂不可读' },
+      }),
+    { times: 1 },
+  )
+  await p.getByLabel('本轮问题').fill('海鸟从哪里来？')
+  await button(p, '发送').click()
+  await expect(p.getByRole('alert')).toContainText('进度暂不可读')
+  await p.getByLabel('本轮问题').fill('下一轮问题')
+  await expect(button(p, '发送')).toBeDisabled()
+  await expect(button(p, '刷新进度')).toBeEnabled()
+  await button(p, '刷新进度').click()
+  await expect(p.locator('.discussion .choice')).toHaveCount(3, { timeout: 12000 })
+  await expect(p.getByLabel('本轮问题')).toHaveValue('下一轮问题')
+  await expect(button(p, '发送')).toBeEnabled()
+  expect(calls).toHaveLength(2)
+})
+
+test('策划对话地址待授权或账号禁止外发时只能预览', async ({ page: p }) => {
+  await button(p, '修改地址或密钥').click()
+  await button(p, '保存并暂停调用').click()
+  await expect(button(p, '确认授权此地址')).toBeVisible()
+  await p.goto('/new')
+  await p.getByLabel('书名', { exact: true }).fill('岸边')
+  await button(p, 'AI 对话').click()
+  await p.getByLabel('本轮问题').fill('灯塔的秘密是什么？')
+  await button(p, '预览').click()
+  const dialog = p.getByRole('dialog')
+  await expect(dialog).toContainText('地址尚未授权')
+  await expect(button(p, '确认发送')).toBeDisabled()
+  const settings = await p.context().newPage()
+  await settings.goto('/account')
+  await button(settings, '关闭账号外发').click()
+  await expect(button(settings, '开启账号外发')).toBeVisible()
+  await settings.goto('/models')
+  await button(settings, '确认授权此地址').click()
+  await expect(button(settings, '测试连接')).toBeEnabled()
+  await dialog.getByRole('button', { name: '刷新模型' }).click()
+  await expect(dialog).toContainText('账号已关闭外发')
+  await expect(button(p, '确认发送')).toBeDisabled()
+  expect((await (await p.request.get('/api/v1/projects')).json()).items).toHaveLength(0)
+  expect(calls).toHaveLength(1)
+})
+
+test('同一本书的 AI 策划明确授权后直接发送，只引用点选的上轮方案', async ({ page: p }) => {
   await p.goto('/new')
   await p.getByLabel('书名', { exact: true }).fill('灯塔来信')
   await p.getByLabel('作品简介（选填）').fill('不主动发送的简介')
+  await button(p, '保存并退出').click()
+  await p.getByRole('link', { name: '灯塔来信', exact: true }).click()
+  await p.getByRole('link', { name: '继续策划' }).click()
   await button(p, 'AI 对话').click()
-  await expect(p.getByLabel('本轮问题')).toBeVisible()
-  await p.getByLabel('本轮问题').fill('一封退回的信，有哪些故事方向？')
-  await button(p, '预览发送').click()
+  const question = p.getByLabel('本轮问题')
+  const send = button(p, '发送')
+  const changes: string[] = []
+  p.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/api/v1/projects/')) changes.push(r.method())
+  })
+  await question.fill('一封退回的信，有哪些故事方向？')
+  await expect(send).toBeDisabled()
+  await question.press('Control+Enter')
+  await button(p, '预览').click()
   const dialog = p.getByRole('dialog')
   await expect(dialog).toContainText('127.0.0.1:18646')
   await expect(dialog).not.toContainText('不主动发送的简介')
   await expect(button(p, '确认发送')).toBeDisabled()
   await button(p, '关闭').click()
   expect(calls).toHaveLength(1)
-  await button(p, '预览发送').click()
   await p.getByLabel('允许本书使用外部模型').check()
-  await button(p, '确认发送').click()
+  await expect(send).toBeEnabled()
+  expect(changes).toEqual([])
+  await send.click()
+  await expect(dialog).toHaveCount(0)
   await expect(p.getByRole('heading', { name: '旧信', exact: true })).toBeVisible({
     timeout: 12000,
   })
@@ -450,19 +770,50 @@ test('同一本书的 AI 策划按次确认三套方向，只引用点选的上�
   await expect(button(p, '解锁旧信')).toBeVisible()
   await expect(button(p, '采用旧信')).toHaveCount(0)
   await button(p, '引用旧信').click()
-  await p.getByLabel('本轮问题').fill('为什么收信人不敢打开？')
+  await question.fill('为什么收信人不敢打开？')
+  async function checkBookDiscussion() {
+    await expect(question).toBeInViewport({ ratio: 1 })
+    await expect(send).toBeInViewport({ ratio: 1 })
+    await expect(p.getByRole('link', { name: '作品概览', exact: true })).toBeInViewport()
+    await expect(button(p, '保存并退出')).toBeInViewport()
+    await expect
+      .poll(() => p.evaluate(() => document.documentElement.scrollHeight - innerHeight))
+      .toBeLessThanOrEqual(1)
+    await expect
+      .poll(() => p.locator('.rounds').evaluate((el) => el.clientHeight / innerHeight))
+      .toBeGreaterThan(0.48)
+    console.log(
+      '作品方案区高度',
+      await p.locator('.rounds').evaluate((el) => [innerWidth, innerHeight, el.clientHeight]),
+    )
+  }
+  await checkBookDiscussion()
   await studyCapture(p, 'new-discussion')
-  await button(p, '预览发送').click()
+  await button(p, '预览').click()
   await expect(dialog).toContainText('封口处印着海鸟')
   await expect(dialog).not.toContainText('潮水带来')
-  await button(p, '确认发送').click()
+  await button(p, '关闭').click()
+  await expect(question).toHaveValue('为什么收信人不敢打开？')
+  expect(calls).toHaveLength(2)
+  await question.press('Meta+Enter')
+  await expect(dialog).toHaveCount(0)
   await expect(p.getByRole('heading', { name: '追问旧信', exact: true })).toBeVisible({
     timeout: 12000,
   })
+  expect(changes).toEqual(['PATCH'])
   expect(calls[2]).toContain('封口处印着海鸟')
   expect(calls[2]).not.toMatch(/潮水带来|守灯人忘记|一封退回/)
   await p.setViewportSize({ width: 390, height: 844 })
+  await checkBookDiscussion()
   await studyCapture(p, 'new-discussion-mobile')
+  await button(p, '模型与草案').click()
+  await expect(p.getByLabel('策划模型')).toBeInViewport()
+  await expect(p.getByRole('link', { name: '组合与局部重拟' })).toBeVisible()
+  await button(p, '返回对话').click()
+  await p.setViewportSize({ width: 320, height: 640 })
+  await expect(send).toBeInViewport()
+  await studyCapture(p, 'new-discussion-compact')
+  await p.setViewportSize({ width: 390, height: 844 })
   await button(p, '采用追问旧信').click()
   await expect(p.getByText('已采纳至故事大纲')).toBeVisible()
   await button(p, '引导策划').click()
@@ -800,4 +1151,496 @@ test('作品隐私可进入账号外发开关，撤回后本书授权保留，�
   await expect(p.getByLabel('允许本书使用外部模型')).toBeChecked()
   await expect(p.getByText(/作品授权不能覆盖账号限制/)).toBeVisible()
   expect(calls).toHaveLength(1)
+})
+
+async function plan(p: Page, question: string) {
+  await p.getByLabel('本轮问题').fill(question)
+  await button(p, '发送').click()
+}
+
+test('策划 Agent 等待首字可停，流中刷新保留片段，待发追问不会自动发送', async ({ page: p }) => {
+  const before = closedStreams
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '等首字')
+  await expect.poll(() => calls.length).toBe(2)
+  await button(p, '停止生成').click()
+  await expect.poll(() => closedStreams).toBe(before + 1)
+  await expect(button(p, '重新提问')).toBeVisible()
+  await plan(p, '等后文')
+  await expect(p.locator('.rounds')).toContainText('一盏灯')
+  await studyCapture(p, 'agent-stream')
+  await p.getByLabel('本轮问题').fill('另一个方向')
+  await button(p, '加入待发').click()
+  await expect(p.getByText('另一个方向', { exact: true })).toBeVisible()
+  await p.reload()
+  await expect(p.locator('.rounds')).toContainText('一盏灯')
+  await expect(p.locator('.rounds')).not.toContainText('reply')
+  await button(p, '停止生成').click()
+  await expect.poll(() => closedStreams).toBe(before + 2)
+  await expect(p.locator('.rounds')).toContainText('一盏灯')
+  expect(calls).toHaveLength(3)
+  await button(p, '取出追问').click()
+  await button(p, '预览').click()
+  await expect(p.getByRole('dialog')).not.toContainText('一盏灯')
+  await button(p, '确认发送').click()
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(JSON.parse(calls[3]).history).toEqual([])
+  await expect(button(p, '取出追问')).toHaveCount(0)
+})
+
+test('策划 Agent 压缩后查询草案，使用量和备选隔离，从历史轮分支', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '海上的邮差')
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  await button(p, '模型与上下文').click()
+  await button(p, '压缩上下文').click()
+  await p.getByLabel('允许检索本段问答和草案').check()
+  await button(p, '关闭').click()
+  await p.getByLabel('本轮问题').fill('寻找邮差')
+  await button(p, '预览').click()
+  await expect(p.getByRole('dialog')).toContainText('已压缩 1 轮')
+  await button(p, '确认发送').click()
+  await expect(p.locator('.rounds')).toContainText('找到了邮差。')
+  await expect(p.getByText(/检索草案 · 1 条/)).toBeVisible()
+  expect(JSON.parse(calls[2]).summary).toContain('海上的邮差')
+  expect(JSON.parse(calls[2]).history).toEqual([])
+  expect(calls[3]).not.toContain('旧信的故事')
+  await button(p, '从第 1 轮另聊').click()
+  await plan(p, '换一个结局')
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(JSON.parse(calls[4]).history).toHaveLength(1)
+  expect((await (await p.request.get('/api/v1/me/book-discussions')).json()).items).toHaveLength(2)
+})
+
+test('策划 Agent 生成中改问须重新预览，已取消的问题可以回看', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '等后文')
+  await expect(p.locator('.rounds')).toContainText('一盏灯')
+  await p.getByLabel('本轮问题').fill('换成夜航')
+  await button(p, '补充指令并改问').click()
+  await expect(p.getByRole('dialog')).toContainText('补充指令：换成夜航')
+  await button(p, '关闭').click()
+  expect(calls).toHaveLength(2)
+  await button(p, '补充指令并改问').click()
+  await button(p, '确认发送').click()
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(calls).toHaveLength(3)
+  expect(JSON.parse(calls[2]).question).toBe('等后文\n补充指令：换成夜航')
+  expect(calls[2]).not.toContain('一盏灯')
+  await p.getByText('未完成的问答（1）').click()
+  await button(p, '已取消 · 等后文').click()
+  await expect(p.locator('.rounds')).toContainText('一盏灯')
+})
+
+test('策划 Agent 编辑压缩纪要，重新生成保留旧对话，不带入旧答案', async ({ page: p }) => {
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '海岛')
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  await button(p, '模型与上下文').click()
+  await button(p, '压缩上下文').click()
+  await button(p, '关闭').click()
+  await p.getByLabel('本轮问题').fill('给他起个名字')
+  await button(p, '预览').click()
+  await button(p, '编辑纪要').click()
+  await p.getByLabel('本次发送的纪要').fill('作者决定用一座海岛')
+  await studyCapture(p, 'agent-mobile-memo')
+  await button(p, '更新预览').click()
+  await button(p, '确认发送').click()
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(JSON.parse(calls[2]).summary).toBe('作者决定用一座海岛')
+  await button(p, '重新生成第 2 轮').click()
+  await expect(p.getByLabel('本轮问题')).toHaveValue('给他起个名字')
+  await button(p, '发送').click()
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(JSON.parse(calls[3]).history).toHaveLength(1)
+  expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
+})
+
+test('策划 Agent 首轮重做和对话内查找，分支彼此独立', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '初次来信')
+  await button(p, '重新生成第 1 轮').click()
+  await plan(p, '另一封信')
+  await expect(p.getByText('已讨论 1 轮')).toBeVisible()
+  expect(JSON.parse(calls[2]).history).toEqual([])
+  await plan(p, '两个结局')
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  await plan(p, '三个名字')
+  await expect(p.getByText('已讨论 3 轮')).toBeVisible()
+  await button(p, '查找问答').click()
+  await p.getByLabel('查找本段对话').fill('两个结局')
+  await expect(p.locator('.rounds article')).toHaveCount(1)
+  await expect(p.locator('.rounds')).not.toContainText('初次来信')
+  expect(calls).toHaveLength(5)
+})
+
+test('策划工作区长回复独立滚动，点选直接续聊，跨会话与窄屏恢复', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await expect(button(p, '发送')).toBeVisible()
+  await studyCapture(p, 'sessions-empty')
+  await plan(p, '旧灯塔的三十年')
+  const choice = button(p, '选择远洋船员')
+  await expect(choice).toBeEnabled({ timeout: 12000 })
+  const list = p.getByRole('navigation', { name: '策划对话列表' })
+  await expect(list.locator('[aria-current="page"]')).toContainText('旧灯塔的三十年')
+  async function checkReading() {
+    await expect
+      .poll(() => p.locator('.rounds').evaluate((el) => el.clientHeight / innerHeight))
+      .toBeGreaterThan(0.6)
+    console.log(
+      '阅读区高度',
+      await p.locator('.rounds').evaluate((el) => [innerWidth, innerHeight, el.clientHeight]),
+    )
+    await expect(p.getByLabel('本轮问题')).toBeInViewport()
+    await expect
+      .poll(() => p.evaluate(() => document.documentElement.scrollHeight - innerHeight))
+      .toBeLessThanOrEqual(1)
+  }
+  await checkReading()
+  await expect(button(p, '回到最新')).toBeVisible()
+  await studyCapture(p, 'sessions-reading')
+  await expect(button(p, '定位选项')).toBeVisible()
+  await button(p, '专注阅读').click()
+  await expect
+    .poll(() => p.locator('.rounds').evaluate((el) => el.clientHeight / innerHeight))
+    .toBeGreaterThan(0.72)
+  await studyCapture(p, 'sessions-focused')
+  console.log(
+    '专注模式高度',
+    await p.locator('.rounds').evaluate((el) => [innerWidth, innerHeight, el.clientHeight]),
+  )
+  await button(p, '退出专注阅读').click()
+  await button(p, '回到最新').click()
+  await expect(choice).toBeInViewport()
+  await studyCapture(p, 'sessions-choices')
+  await p.getByLabel('本轮问题').fill('留在本页的手写问题')
+  await choice.evaluate((el: HTMLButtonElement) => {
+    el.click()
+    el.click()
+  })
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible({ timeout: 12000 })
+  await expect(p.getByLabel('本轮问题')).toHaveValue('留在本页的手写问题')
+  expect(calls).toHaveLength(3)
+  expect(JSON.parse(calls[2]).question).toBe('谁住在岛上？\n我选远洋船员')
+  expect(calls[2]).not.toMatch(/留在本页|无人居住|守塔人/)
+  await expect(list.locator('[aria-current="page"]')).toContainText('旧灯塔的三十年')
+  await expect(list.locator('[aria-current="page"]')).toHaveCount(1)
+  await button(p, '另开对话').click()
+  await expect(p.getByLabel('本轮问题')).toHaveValue('')
+  await plan(p, '另一座岛')
+  await expect(button(p, '选择潮汐')).toBeEnabled()
+  expect(JSON.parse(calls[3]).history).toEqual([])
+  await list.getByRole('searchbox').fill('灯塔')
+  await expect(list.getByText('另一座岛')).toHaveCount(0)
+  await button(p, '旧灯塔的三十年').click()
+  await expect(p.getByLabel('本轮问题')).toHaveValue('留在本页的手写问题')
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  await studyCapture(p, 'sessions-sidebar')
+  await p.getByLabel('本轮问题').fill('')
+  await p.reload()
+  await expect(p.getByText('已选远洋船员')).toBeVisible()
+  await expect(choice).toHaveCount(0)
+  await p.setViewportSize({ width: 390, height: 844 })
+  await checkReading()
+  await button(p, '回到最新').click()
+  await studyCapture(p, 'sessions-reading-mobile')
+  await button(p, '对话列表').click()
+  await studyCapture(p, 'sessions-list-mobile')
+  await button(p, '另一座岛').click()
+  await expect(button(p, '选择潮汐')).toBeEnabled()
+  await expect(p.locator('.rounds')).not.toContainText('远洋船员')
+  await studyCapture(p, 'sessions-choices-mobile')
+  await p.setViewportSize({ width: 320, height: 640 })
+  await studyCapture(p, 'sessions-compact')
+  await expect(p.getByLabel('本轮问题')).toBeInViewport()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await button(p, '选择潮汐').click()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(calls).toHaveLength(5)
+  expect(calls[4]).not.toContain('远洋船员')
+})
+
+test('策划点选回执丢失后主动核对，复用原键且不重复调用', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '一封未寄的信')
+  await expect(button(p, '选择旧信')).toBeEnabled()
+  const keys: string[] = []
+  await p.route('**/me/book-discussions', async (route) => {
+    if (route.request().method() === 'POST') {
+      keys.push(route.request().headers()['idempotency-key'])
+      if (keys.length === 1) {
+        expect((await route.fetch()).ok()).toBeTruthy()
+        return route.abort()
+      }
+    }
+    await route.continue()
+  })
+  await button(p, '选择旧信').click()
+  await expect(p.getByRole('alert')).toContainText('结果不明')
+  await button(p, '选择旧信').click()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(keys).toEqual([expect.any(String), keys[0]])
+  expect(calls).toHaveLength(3)
+})
+
+test('策划点选时撤回授权，不发送输入框内容或改写草案', async ({ page: p, context }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '寻找船票')
+  await expect(button(p, '选择旧信')).toBeEnabled()
+  const settings = await context.newPage()
+  await settings.goto('/account')
+  await button(settings, '关闭账号外发').click()
+  await expect(button(settings, '开启账号外发')).toBeVisible()
+  await p.getByLabel('本轮问题').fill('手写草稿')
+  await button(p, '选择旧信').click()
+  await expect(p.getByRole('alert')).toContainText('外发设置')
+  await expect(button(p, '选择旧信')).toBeDisabled()
+  await expect(p.getByLabel('本轮问题')).toHaveValue('手写草稿')
+  expect(calls).toHaveLength(2)
+})
+
+test('策划方向可组合后直接发送，自行回答仍可预览且不携带未选项', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '岛上旧闻')
+  await button(p, '组合方向').click()
+  await button(p, '选择旧信').click()
+  await button(p, '选择守灯人').click()
+  expect(calls).toHaveLength(2)
+  await button(p, '发送组合').click()
+  await expect(p.getByText('已选旧信、守灯人')).toBeVisible()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(JSON.parse(calls[2]).question).toContain('旧信的故事')
+  expect(JSON.parse(calls[2]).question).toContain('守灯人的故事')
+  expect(calls[2]).not.toContain('潮汐的故事')
+  await button(p, '另开对话').click()
+  await plan(p, '旧灯塔的三十年')
+  await button(p, '定位选项').click()
+  await expect(button(p, '选择远洋船员')).toBeInViewport()
+  await button(p, '自己回答').click()
+  await expect(p.getByLabel('本轮问题')).toBeFocused()
+  await p.getByLabel('本轮问题').fill('一个年迈的邮差')
+  await button(p, '预览').click()
+  await expect(p.getByRole('dialog')).toContainText('谁住在岛上？')
+  await expect(p.getByRole('dialog')).not.toContainText('远洋船员')
+  await button(p, '确认发送').click()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(JSON.parse(calls[4]).history[0].reply).toContain('谁住在岛上？')
+  expect(calls[4]).not.toContain('远洋船员')
+})
+
+test('流式回复切换对话后可继续阅读，上翻期间结束生成不跳到底部', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '慢慢说')
+  const log = p.locator('.rounds')
+  try {
+    await expect(log).toContainText('大海在门外。')
+    await button(p, '另开对话').click()
+    await expect(log).not.toContainText('大海在门外。')
+    await button(p, '慢慢说').click()
+    await expect(log).toContainText('大海在门外。')
+    await expect(button(p, '停止生成')).toBeEnabled()
+    await log.evaluate((el) => {
+      el.scrollTop = 155
+    })
+    await expect(button(p, '回到最新')).toBeVisible()
+    await expect.poll(() => !!continuePlanning).toBe(true)
+    continuePlanning?.()
+    await expect(p.getByText('已讨论 1 轮')).toBeVisible()
+    await expect(log).toContainText('读者还在看前文。')
+    expect(await log.evaluate((el) => el.scrollTop)).toBeLessThan(200)
+    await button(p, '回到最新').click()
+    await expect(button(p, '复制回复')).toBeInViewport()
+    expect(calls).toHaveLength(2)
+  } finally {
+    continuePlanning?.()
+    continuePlanning = undefined
+  }
+})
+
+test('手写策划点击或快捷键直接发送，输入法与重复点击不会误发', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  const field = p.getByLabel('本轮问题')
+  const send = button(p, '发送')
+  await expect(send).toBeVisible()
+  await field.fill('   ')
+  await expect(send).toBeDisabled()
+  await field.fill('岛上的旧相册')
+  await field.press('Enter')
+  await expect(field).toHaveValue('岛上的旧相册\n')
+  await field.dispatchEvent('keydown', {
+    key: 'Enter',
+    code: 'Enter',
+    isComposing: true,
+    ctrlKey: true,
+  })
+  await expect(send).toBeEnabled()
+  await send.evaluate((el: HTMLButtonElement) => {
+    el.click()
+    el.click()
+  })
+  await expect(p.getByRole('dialog')).toHaveCount(0)
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(calls).toHaveLength(2)
+  await expect(field).toHaveValue('')
+  await field.fill('谁拍下了这张照片？')
+  await field.press('ControlOrMeta+Enter')
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  await expect(p.getByRole('dialog')).toHaveCount(0)
+  expect(calls).toHaveLength(3)
+  expect(JSON.parse(calls[2]).question).toBe('谁拍下了这张照片？')
+  expect((await (await p.request.get('/api/v1/projects')).json()).items).toHaveLength(0)
+})
+
+test('手写直发在范围校验失败与回执丢失后保留内容，手动重试只调用一次', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  const field = p.getByLabel('本轮问题')
+  const send = button(p, '发送')
+  await field.fill('月亮的影子')
+  await p.route(
+    '**/me/book-discussions/context/preview',
+    (route) => route.fulfill({ status: 413, json: { message: '输入超出预算' } }),
+    { times: 1 },
+  )
+  await send.click()
+  await expect(p.getByRole('alert')).toContainText('输入超出预算')
+  await expect(field).toHaveValue('月亮的影子')
+  expect(calls).toHaveLength(1)
+  const keys: string[] = []
+  await p.route('**/me/book-discussions', async (route) => {
+    if (route.request().method() === 'POST') {
+      keys.push(route.request().headers()['idempotency-key'])
+      if (keys.length === 1) {
+        expect((await route.fetch()).ok()).toBeTruthy()
+        return route.abort()
+      }
+    }
+    await route.continue()
+  })
+  await send.click()
+  await expect(p.getByRole('alert')).toContainText('结果不明')
+  await expect(field).toHaveValue('月亮的影子')
+  await send.click()
+  await expect(button(p, '核对作品信息')).toBeVisible()
+  expect(keys).toEqual([expect.any(String), keys[0]])
+  expect(calls).toHaveLength(2)
+})
+
+test('删除策划对话可取消，保留其他草稿，窄屏删除当前项后可以重新提问', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '海边的来信')
+  await expect(button(p, '选择旧信')).toBeEnabled()
+  const first = p.url()
+  await p.getByLabel('本轮问题').fill('第一段未发文字')
+  await button(p, '另开对话').click()
+  await plan(p, '港口的钟声')
+  await expect(button(p, '选择旧信')).toBeEnabled()
+  const second = p.url()
+  await p.getByLabel('本轮问题').fill('保留第二段文字')
+  await expect(button(p, '删除对话 海边的来信')).toBeVisible()
+  await studyCapture(p, 'remove-list')
+  await button(p, '删除对话 海边的来信').click()
+  const dialog = p.getByRole('dialog', { name: '删除对话' })
+  await expect(dialog).toContainText('海边的来信')
+  await studyCapture(p, 'remove-confirm')
+  await button(p, '取消').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(button(p, '海边的来信')).toBeVisible()
+  await button(p, '删除对话 海边的来信').click()
+  await button(p, '确认删除').click()
+  await expect(button(p, '海边的来信')).toHaveCount(0)
+  await expect(p).toHaveURL(second)
+  await expect(p.getByLabel('本轮问题')).toHaveValue('保留第二段文字')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await button(p, '对话列表').click()
+  await button(p, '删除对话 港口的钟声').click()
+  await studyCapture(p, 'remove-mobile')
+  await button(p, '确认删除').click()
+  await expect(p.getByRole('dialog')).toHaveCount(0)
+  await expect(p.getByText('从一句灵感开始')).toBeVisible()
+  await expect(p.getByLabel('本轮问题')).toHaveValue('')
+  await expect(p).not.toHaveURL(/discussion=/)
+  await p.reload()
+  await button(p, '对话列表').click()
+  await expect(p.getByText('发送后可在这里继续对话。')).toBeVisible()
+  await button(p, '关闭').click()
+  for (const url of [first, second]) {
+    const id = new URL(url).searchParams.get('discussion')
+    expect((await p.request.get('/api/v1/me/book-discussions/' + id)).status()).toBe(404)
+  }
+  expect(calls).toHaveLength(3)
+  await plan(p, '重开故事')
+  await expect(button(p, '选择旧信')).toBeEnabled()
+  expect(JSON.parse(calls[3]).history).toEqual([])
+})
+
+test('策划删除中断生成，回执丢失后同键核对，旧链接不显示历史', async ({ page: p }) => {
+  const before = closedStreams
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '等后文')
+  await expect(p.getByRole('log')).toContainText('一盏灯')
+  const old = p.url()
+  const keys: string[] = []
+  await p.route('**/me/book-discussions/*', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      keys.push(route.request().headers()['idempotency-key'])
+      if (keys.length === 1) {
+        expect((await route.fetch()).ok()).toBe(true)
+        return route.abort()
+      }
+    }
+    await route.continue()
+  })
+  await button(p, '删除对话 等后文').click()
+  await button(p, '停止并删除').click()
+  await expect(p.getByRole('dialog').getByRole('alert')).toContainText('结果不明')
+  await button(p, '停止并删除').click()
+  await expect(p.getByText('从一句灵感开始')).toBeVisible()
+  await expect.poll(() => closedStreams).toBeGreaterThan(before)
+  expect(keys).toEqual([expect.any(String), keys[0]])
+  await p.goto(old)
+  await expect(p.getByText('从一句灵感开始')).toBeVisible()
+  await expect(p.getByRole('log')).not.toContainText('一盏灯')
+  await expect(p.getByLabel('本轮问题')).toBeEditable()
+  expect(calls).toHaveLength(2)
+})
+
+test('删除原对话后分支仍可阅读并从共享轮次另聊', async ({ page: p }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '黄昏的灯塔')
+  await button(p, '从第 1 轮另聊').click()
+  await plan(p, '晴天的渡口')
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  await button(p, '删除对话 黄昏的灯塔').click()
+  await button(p, '确认删除').click()
+  await expect(button(p, '黄昏的灯塔')).toHaveCount(0)
+  await p.reload()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  await button(p, '从第 1 轮另聊').click()
+  await plan(p, '海岛之夏')
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(JSON.parse(calls[3]).history).toHaveLength(1)
+  await expect(button(p, '晴天的渡口')).toBeVisible()
+  await expect(button(p, '海岛之夏')).toBeVisible()
+})
+
+test('策划删除确认时他页已续聊，拒绝删除并能打开最新一轮', async ({ page: p, context }) => {
+  await p.goto('/new?mode=dialogue')
+  await plan(p, '搁浅的船')
+  await expect(button(p, '选择旧信')).toBeEnabled()
+  await button(p, '删除对话 搁浅的船').click()
+  const other = await context.newPage()
+  await other.goto(p.url())
+  await button(other, '选择旧信').click()
+  await expect(other.getByText('已讨论 2 轮')).toBeVisible()
+  await button(p, '确认删除').click()
+  await expect(p.getByRole('dialog').getByRole('alert')).toContainText('对话已变化')
+  await button(p, '返回列表').click()
+  await expect(p.locator('.thread [aria-current]')).toHaveCount(0)
+  await button(p, '搁浅的船').click()
+  await expect(p.getByText('已讨论 2 轮')).toBeVisible()
+  expect(calls).toHaveLength(3)
 })
