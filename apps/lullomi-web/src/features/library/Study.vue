@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+  type RouteLocationNormalized,
+} from 'vue-router'
 import { Lock, FileUp, ArrowRight, Trash2, Plus, History, BookOpen } from '@lucide/vue'
 import { api, list, profiles, upload, useAction, message, type S } from '../../shared/http'
 import Manifest from './Manifest.vue'
@@ -20,6 +26,7 @@ const model = ref(''),
   models = ref<Awaited<ReturnType<typeof profiles>>>([]),
   route = useRoute(),
   router = useRouter(),
+  pagePath = route.path,
   id = route.params.id,
   base = '/studies/' + id
 const items = ref<S['StudyInfo'][]>([]),
@@ -36,6 +43,48 @@ const encoding = ref('utf-8'),
   editing = ref('')
 const view = ref<'setup' | 'history' | 'reading'>('setup'),
   runId = ref('')
+let historyRequest: Promise<S['StudyRunInfo'][]> | undefined
+let disposed = false
+function isCurrentPage() {
+  return !disposed && route.path === pagePath
+}
+
+// 目标页加载时原页仍有效。只暂缓异步回执发起的跳转，等最后一次导航落定。
+let leavingFor: RouteLocationNormalized | undefined
+let resume: (() => void) | undefined
+function trackLeave(to: RouteLocationNormalized) {
+  if (to.path !== pagePath) leavingFor = to
+}
+onBeforeRouteLeave(trackLeave)
+onBeforeRouteUpdate(trackLeave)
+function navigationFinished(to: RouteLocationNormalized) {
+  if (to !== leavingFor) return
+  leavingFor = undefined
+  resume?.()
+  resume = undefined
+}
+const stopAfter = router.afterEach(navigationFinished)
+const stopError = router.onError((_, to) => {
+  if (to === leavingFor) info.value = '目标页面加载失败，请重试。'
+  navigationFinished(to)
+})
+onBeforeUnmount(() => {
+  disposed = true
+  historyRequest = undefined
+  stopAfter()
+  stopError()
+  resume?.()
+})
+async function canRedirect() {
+  // useAction 串行执行加载、上传、开始分析和删除，同一时刻只有一个回执等待。
+  if (leavingFor && !disposed) {
+    await new Promise<void>((resolve) => {
+      resume = resolve
+    })
+  }
+  return isCurrentPage()
+}
+
 const current = computed(() => runs.value.find((r) => r.id === runId.value))
 const titles = computed(
   () => new Map(detail.value?.chapters.map((ch) => [ch.chapter_key, ch.title])),
@@ -85,27 +134,35 @@ function changed() {
   })
 }
 function navigate(next: typeof view.value, rid = '') {
+  historyRequest = undefined
   view.value = next
   runId.value = rid
   error.value = ''
   info.value = ''
-  if (id) {
-    const sameRun = String(route.query.run || '') === rid
-    const state = { run: rid, dimension: sameRun ? route.query.dimension || '' : '', position: sameRun ? route.query.position || '0' : '0' }
-    if (next === 'reading') void router.replace({ query: { run: rid, ...(sameRun && route.query.task ? {task: route.query.task} : {}) } })
-    sessionStorage.setItem('study-reading:'+String(id), JSON.stringify(state))
+  // 刷新同一报告时保留代次、维度和条目位置。离开报告后清掉旧定位。
+  if (next === 'reading') {
+    if (route.query.run !== rid) void router.replace({ query: { run: rid } })
+  } else if (next === 'setup') {
+    void router.replace({ query: { view: 'setup' } })
+  } else if (Object.keys(route.query).length) {
+    void router.replace({ query: {} })
   }
   window.scrollTo(0, 0)
 }
 function begin() {
   if (runView.value?.allowLeave() !== false) navigate('setup')
 }
-function history() {
+async function history() {
   if (runView.value?.allowLeave() === false) return
-  run(async () => {
-    runs.value = await list(base + '/runs')
-    navigate('history')
-  })
+  navigate('history')
+  const request = list<S['StudyRunInfo']>(base + '/runs')
+  historyRequest = request
+  try {
+    const rows = await request
+    if (historyRequest === request) runs.value = rows
+  } catch (e) {
+    if (historyRequest === request) error.value = message(e)
+  }
 }
 function openRun(rid: string) {
   navigate('reading', rid)
@@ -131,12 +188,15 @@ onMounted(() => {
   }
   run(async () => {
     await load()
+    if (!isCurrentPage()) return
     if (route.query.task) {
       const row = runs.value.find((r) => r.task_id === route.query.task)
       if (!row) throw Error('该拆书记录已不可用。')
-      openRun(row.id)
-    } else if (route.query.run) openRun(String(route.query.run))
-    else if (runs.value.length) navigate('history')
+      if (await canRedirect()) openRun(row.id)
+    } else if (route.query.run) {
+      runId.value = String(route.query.run)
+      view.value = 'reading'
+    } else if (runs.value.length && route.query.view !== 'setup') view.value = 'history'
   })
 })
 function choose(f?: File) {
@@ -146,7 +206,7 @@ function choose(f?: File) {
       '/studies?encoding=' + (/\.(md|markdown|txt)$/i.test(f.name) ? encoding.value : 'utf-8'),
       f,
     )
-    await router.push('/study/' + study.study_id)
+    if (await canRedirect()) await router.push('/study/' + study.study_id)
   })
 }
 function check() {
@@ -173,16 +233,21 @@ function start() {
       undefined,
       key,
     )
+    if (!isCurrentPage()) return
     preview.value = undefined
     runs.value = await list(base + '/runs')
-    openRun(result.run_id)
+    if (await canRedirect()) openRun(result.run_id)
   })
 }
 function remove() {
   if (confirm('删除这本拆书及原文、报告和站内导出副本？任务将停止，独立笔记保留。此操作不可撤销。'))
     run(async () => {
+      historyRequest = undefined
       await api(base, 'DELETE')
-      await router.replace('/study')
+      detail.value = undefined
+      runs.value = []
+      runId.value = ''
+      if (await canRedirect()) await router.replace('/study')
     })
 }
 </script>
@@ -190,8 +255,8 @@ function remove() {
   <main class="page stack">
     <header class="row between wrap">
       <div class="row wrap">
-        <RouterLink to="/library">创作资源</RouterLink><span>/</span
-        ><RouterLink to="/study">拆书</RouterLink><small v-if="detail">/　{{ detail.title }}</small>
+        <RouterLink v-if="id" to="/study">返回拆书列表</RouterLink>
+        <small v-if="detail">/　{{ detail.title }}</small>
       </div>
       <div class="row wrap">
         <small class="row" v-if="!detail"><Lock />仅自己可见</small>
@@ -288,6 +353,7 @@ function remove() {
           v-if="view === 'history'"
           :runs="runs"
           :templates="templates"
+          :disabled="busy"
           @open="openRun"
         />
         <div v-else class="grid two">

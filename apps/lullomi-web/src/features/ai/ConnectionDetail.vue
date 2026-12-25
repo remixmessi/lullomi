@@ -30,8 +30,16 @@ const editing = ref(false),
   currency = ref('')
 const authorized = computed(() => props.row.endpoint_version === props.row.authorized_version)
 const path = '/connections/' + props.row.id
+function allowLeave() {
+  const dirty = editing.value
+    ? endpoint.value !== props.row.endpoint || protocol.value !== props.row.protocol || secret.value
+    : modelName.value || inputPrice.value || outputPrice.value || currency.value
+  return !dirty || confirm('模型连接有未保存的修改，确定离开吗？')
+}
+defineExpose({ allowLeave })
 const price = (value: string) => value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
 function edit(value: boolean) {
+  if (value && !allowLeave()) return
   emit('change')
   notice.value = error.value = ''
   secret.value = ''

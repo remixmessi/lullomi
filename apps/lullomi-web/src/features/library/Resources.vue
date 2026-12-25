@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Plus, Upload, FileText, BookOpen, Sparkles, PenLine } from '@lucide/vue'
+import { Plus, Upload, FileText, Sparkles, PenLine } from '@lucide/vue'
 import { api, list, upload, useAction, type Book, type S } from '../../shared/http'
 import Modal from '../../shared/Modal.vue'
 import ResourceAnalysis from './ResourceAnalysis.vue'
 import { resolveResourceBook } from './resourceContext'
+const removalNotice = '已移除资料并撤销授权，可在回收站恢复。'
 const props = defineProps<{ books: Book[]; booksReady: boolean }>()
 const route = useRoute()
 const rows = ref<S['AssetInfo'][]>([]),
@@ -145,22 +146,12 @@ function remove() {
     await api('/resources/' + a.id, 'DELETE', undefined, '"' + a.lock_version + '"')
     rows.value = rows.value.filter((x) => x.id !== a.id)
     editing.value = false
-    info.value = '已移除资料并撤销授权，可在回收站恢复。'
+    info.value = removalNotice
   })
 }
 </script>
 <template>
   <main class="workspace">
-    <aside class="rail stack">
-      <h2>个人空间</h2>
-      <nav class="stack">
-        <RouterLink class="item" to="/">作品书架</RouterLink
-        ><RouterLink class="item chosen" to="/library">创作资源</RouterLink
-        ><RouterLink class="item" to="/stats">创作数据</RouterLink
-        ><RouterLink class="item" to="/tasks">任务中心</RouterLink
-        ><RouterLink class="item" to="/trash">回收站</RouterLink>
-      </nav>
-    </aside>
     <section class="stack">
       <header class="row between wrap">
         <h1>创作资源</h1>
@@ -176,10 +167,9 @@ function remove() {
           ><button class="primary" @click="open()" :disabled="busy"><Plus />新建手记</button>
         </div>
       </header>
-      <nav class="tabs">
-        <span class="active">个人素材</span><RouterLink to="/study"><BookOpen />拆书</RouterLink>
-      </nav>
-      <p v-if="info" aria-live="polite" role="status">{{ info }}</p>
+      <p v-if="info" aria-live="polite" role="status">{{ info }}
+        <RouterLink v-if="info === removalNotice" to="/trash?kind=asset">前往回收站</RouterLink>
+      </p>
       <p v-if="error && !editing" role="alert" class="error">{{ error }}</p>
       <div class="grid side">
         <aside class="card stack">

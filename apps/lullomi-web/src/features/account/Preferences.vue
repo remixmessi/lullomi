@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
+import LayoutChoice from '../../app/LayoutChoice.vue'
 import { Check } from '@lucide/vue'
 import { api, useAction, type S } from '../../shared/http'
 import { session } from '../../shared/session'
@@ -53,6 +54,10 @@ function save() {
 }
 </script>
 <template>
+  <section class="card stack">
+    <LayoutChoice />
+    <small>切换后立即生效。{{ user.shared ? '共享设备仅在当前标签页会话内记住选择。' : '当前浏览器按账号记住选择。' }}</small>
+  </section>
   <form class="grid" @submit.prevent="save" @input="notice = ''">
     <section class="card stack">
       <header class="row between">

@@ -54,7 +54,19 @@ function control(key:string){
 }
 </script>
 <template>
-<nav class="tabs"><RouterLink :class="{active:!notifying}" :to="{path:'/tasks',query:{book:book?.id}}">作品任务</RouterLink><RouterLink :class="{active:notifying}" :to="{path:'/tasks',query:{notice:'1',book:book?.id}}">站内通知 · {{unread}} 条未读</RouterLink><button class="right" @click="run(load)" :disabled="busy"><RefreshCw/>刷新</button></nav>
+<nav class="tabs" aria-label="任务与通知">
+  <RouterLink
+    :aria-current="!notifying ? 'page' : undefined"
+    :class="{active:!notifying}"
+    :to="{path:'/tasks',query:{book:book?.id}}"
+  >作品任务</RouterLink>
+  <RouterLink
+    :aria-current="notifying ? 'page' : undefined"
+    :class="{active:notifying}"
+    :to="{path:'/tasks',query:{notice:'1',book:book?.id}}"
+  >站内通知 · {{unread}} 条未读</RouterLink>
+  <button class="right" @click="run(load)" :disabled="busy"><RefreshCw/>刷新</button>
+</nav>
 <p v-if="error||failure" class="error" role="alert">{{error||failure}}</p>
 <template v-if="notifying"><p v-if="!notices.length&&!busy" class="empty">暂无通知。</p>
 <article v-for="n in notices" :key="n.id" class="card row wrap"><span class="spot" :class="{read:n.read_at}"><Check v-if="n.read_at"/><Clock v-else/></span>

@@ -374,6 +374,8 @@ test('顶栏展开后才输入，回车和按钮各检索一次，不把词带�
   const quick = p.getByRole('search', { name: '顶栏搜索' })
   const input = quick.getByRole('searchbox')
   await expect(p.getByLabel('选择作品')).toBeEnabled()
+  await p.getByRole('button', { name: '账号菜单' }).click()
+  await p.getByLabel('导航布局').selectOption('mixed')
   for (const width of [1890, 1081, 1024, 821]) {
     await p.setViewportSize({ width, height: 840 })
     const task = p.getByRole('link', { name: '任务', exact: true })

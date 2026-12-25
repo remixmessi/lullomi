@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import AgentManager from './AgentManager.vue'
 import Exchange from './Exchange.vue'
 import Canvas from './Canvas.vue'
 import Styles from './Styles.vue'
 import ConnectionDetail from './ConnectionDetail.vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { Feather, Blocks, Bot, Sparkles, Workflow, Plus, ShieldCheck, Search } from '@lucide/vue'
 import { api, list, useAction, type S } from '../../shared/http'
 const sections = [
@@ -26,9 +26,12 @@ const protocolOptions = [
   ['pi_messages', 'Pi Messages'],
 ] as const
 const router = useRouter()
-const requested = String(useRoute().query.tab || '')
-const tab = ref<string>(sections.some(([key]) => key === requested) ? requested : 'connections'),
-  connections = ref<S['ConnectionInfo'][]>([]),
+const route = useRoute()
+function sectionFor(value: unknown) {
+  return sections.find(([key]) => key === value)?.[0] ?? 'connections'
+}
+const tab = computed(() => sectionFor(route.query.tab))
+const connections = ref<S['ConnectionInfo'][]>([]),
   skills = ref<S['SkillDetail'][]>([]),
   agents = ref<S['AgentVersionDetail'][]>([]),
   flows = ref<S['WorkflowDetail'][]>([]),
@@ -45,13 +48,15 @@ const canvas = ref(false),
   source = ref<S['WorkflowDetail']>()
 const canvasView = ref<InstanceType<typeof Canvas>>()
 const exchangeView = ref<InstanceType<typeof Exchange>>()
-function fromAgent(id: string) {
+const stylesView = ref<InstanceType<typeof Styles>>()
+const connectionView = ref<InstanceType<typeof ConnectionDetail>>()
+async function fromAgent(id: string) {
   const row = flows.value.find((flow) => flow.id === id)
   if (!row) {
     error.value = '工作流已变化，请刷新后再试。'
     return
   }
-  clear('workflows')
+  await selectSection('workflows')
   if (tab.value === 'workflows') editFlow(row)
 }
 function editFlow(row?: S['WorkflowDetail']) {
@@ -82,6 +87,7 @@ async function load() {
   if (picked.value && !current.value) clear()
 }
 function chooseConnection(id: string) {
+  if (id === picked.value || !allowConnectionChange()) return
   clear()
   picked.value = id
 }
@@ -119,15 +125,40 @@ async function fetchConnectionModels() {
   }
 }
 const manager = ref<InstanceType<typeof AgentManager>>()
-function clear(k = tab.value) {
-  if (tab.value === 'agents' && manager.value?.allowLeave() === false) return
-  if (tab.value === 'skills' && exchangeView.value?.allowLeave() === false) return
-  if (tab.value !== k) void router.replace({ query: { tab: k } })
-  if (tab.value !== k) query.value=''
+function selectSection(key: string) {
+  if (tab.value !== key) return router.push({ query: { tab: key } })
+}
+
+function allowConnectionChange() {
+  if (connectionView.value) return connectionView.value.allowLeave()
+  const dirty = name.value || endpoint.value || secret.value || model.value ||
+    protocol.value !== 'openai_compatible' || inputPrice.value || outputPrice.value || currency.value
+  return !dirty || confirm('模型连接有未保存的修改，确定离开吗？')
+}
+function allowFormLeave() {
+  if (tab.value === 'styles') return stylesView.value?.allowLeave()
+  if (tab.value === 'connections') return allowConnectionChange()
+}
+onBeforeRouteLeave(allowFormLeave)
+// 同一页面的查询参数变化也要经过编辑器的离开确认。
+onBeforeRouteUpdate((to) => {
+  if (sectionFor(to.query.tab) === tab.value) return
+  if (busy.value || changing.value) return false
+  if (canvas.value) return canvasView.value?.allowLeave()
+  if (tab.value === 'agents') return manager.value?.allowLeave()
+  if (tab.value === 'skills') return exchangeView.value?.allowLeave()
+  return allowFormLeave()
+})
+watch(tab, () => {
+  canvas.value = false
+  query.value = ''
+  clear()
+  if (tab.value === 'connections') picked.value = connections.value[0]?.id ?? ''
+})
+function clear() {
   pricing.value = false
   resetModelDiscovery()
   inputPrice.value = outputPrice.value = currency.value = ''
-  tab.value = k
   picked.value =
     name.value =
     endpoint.value =
@@ -177,22 +208,21 @@ function save() {
     @saved="saved"
   />
   <main v-else class="workspace">
-    <aside class="rail stack">
-      <h2>AI 工具</h2>
-      <div>
+    <Teleport defer to="#section-nav">
+      <nav aria-label="AI 工具栏目">
         <button
           v-for="[k, v, icon] in sections"
           :key="k"
           class="item"
           :class="{ chosen: tab === k }"
+          :aria-current="tab === k ? 'page' : undefined"
           :disabled="busy||changing"
-          @click="clear(k)"
+          @click="selectSection(k)"
         >
           <component :is="icon" />{{ v }}
         </button>
-      </div>
-      <RouterLink to="/account" class="item">个人设置</RouterLink>
-    </aside>
+      </nav>
+    </Teleport>
     <section class="stack">
       <p v-if="!loaded" :role="error ? 'alert' : 'status'">{{ error || '正在加载个人资源…' }}</p>
       <AgentManager
@@ -204,7 +234,7 @@ function save() {
         :skills="skills"
         :reload="load"
         @flow="fromAgent"
-        @skills="clear('skills')"
+        @skills="selectSection('skills')"
       />
       <Exchange
         v-else-if="tab === 'skills' || tab === 'workflows'"
@@ -220,10 +250,10 @@ function save() {
       /><template v-else
         ><header class="row between">
           <h1>{{ sections.find((s) => s[0] === tab)?.[1] }}</h1>
-          <button v-if="tab === 'connections'" class="primary" :disabled="busy||changing" @click="clear()"><Plus />添加连接</button
+          <button v-if="tab === 'connections'" class="primary" :disabled="busy||changing" @click="chooseConnection('')"><Plus />添加连接</button
           >
         </header>
-        <Styles v-if="tab === 'styles'" /><template v-else
+        <Styles v-if="tab === 'styles'" ref="stylesView" /><template v-else
           ><div class="tabs">
             <span class="active">模型连接</span>
           </div>
@@ -248,7 +278,7 @@ function save() {
                 <p v-if="!connections.length">还没有模型连接。</p><p v-else-if="!filtered.length">没有匹配的连接。</p></template
               >
             </div>
-            <ConnectionDetail v-if="tab==='connections' && current" :key="current.id" :row="current" :refresh="load" @busy="changing=$event" @change="note=error=''">
+            <ConnectionDetail v-if="tab==='connections' && current" ref="connectionView" :key="current.id" :row="current" :refresh="load" @busy="changing=$event" @change="note=error=''">
               <p class="error" role="alert" v-if="error">{{error}}</p><p role="status" v-if="note">{{note}}</p>
             </ConnectionDetail>
             <form v-else class="card stack" @submit.prevent="save">

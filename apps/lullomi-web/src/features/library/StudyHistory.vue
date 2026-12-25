@@ -3,7 +3,11 @@ import { computed, ref } from 'vue'
 import { orderedDimensions } from './study'
 import { ArrowUpRight, History } from '@lucide/vue'
 import { type S, taskLabels } from '../../shared/http'
-const props = defineProps<{ runs: S['StudyRunInfo'][]; templates: S['TemplateWithDimensions'][] }>()
+const props = defineProps<{
+  runs: S['StudyRunInfo'][]
+  templates: S['TemplateWithDimensions'][]
+  disabled: boolean
+}>()
 defineEmits<{ open: [id: string] }>()
 const scope = ref(''),
   version = ref('')
@@ -44,7 +48,13 @@ function templateName(row: S['StudyRunInfo']) {
         <span>分析时间</span><span>原书版本</span><span>选择范围</span><span>分析内容</span
         ><span>完整覆盖</span><span>任务状态</span><span>报告</span>
       </div>
-      <button v-for="r in filtered" :key="r.id" class="columns entry" @click="$emit('open', r.id)">
+      <button
+        v-for="r in filtered"
+        :key="r.id"
+        class="columns entry"
+        :disabled="disabled"
+        @click="$emit('open', r.id)"
+      >
         <time :datetime="r.created_at">{{
           new Date(r.created_at).toLocaleString('zh-CN', {
             dateStyle: 'medium',

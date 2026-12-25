@@ -326,8 +326,8 @@
 | <a id="e73"></a>73 | [trash](../apps/lullomi-web/e2e/trash.spec.ts) | 最后一本书移入回收站，启用中断后可重新进入，恢复原书原稿 |
 | <a id="e74"></a>74 | [trash](../apps/lullomi-web/e2e/trash.spec.ts) | 卷章管理先确认移除，回收站按目录版本恢复原章 |
 | <a id="e75"></a>75 | [trash](../apps/lullomi-web/e2e/trash.spec.ts) | 素材恢复后保留原文，作品须重新授权 |
-| <a id="e76"></a>76 | [viewport](../apps/lullomi-web/e2e/viewport.spec.ts) | 创作资源随窗口伸缩，侧栏贴左到底，手机导航保持单行 |
-| <a id="e77"></a>77 | [viewport](../apps/lullomi-web/e2e/viewport.spec.ts) | 书架和无侧栏页面使用可用宽高，长内容可以滚到末尾 |
+| <a id="e76"></a>76 | [viewport](../apps/lullomi-web/e2e/viewport.spec.ts) · [导航](../apps/lullomi-web/e2e/navigation.spec.ts) | 创作资源随窗口伸缩，侧栏贴左到底，手机主导航与栏目各占一行。切换布局、拆书详情归属与历史导航另有专项 |
+| <a id="e77"></a>77 | [viewport](../apps/lullomi-web/e2e/viewport.spec.ts) | 书架和任务页使用可用宽高，长内容可以滚到末尾 |
 | <a id="e78"></a>78 | [viewport](../apps/lullomi-web/e2e/viewport.spec.ts) | 写作台恢复布局后可打开本书自动调用，切换视口保留弹窗 |
 | <a id="e79"></a>79 | [offline](../apps/lullomi-web/e2e/offline.spec.ts) | 两标签从同一份待同步稿连续编辑，刷新后各保留一份 |
 | <a id="e80"></a>80 | [offline](../apps/lullomi-web/e2e/offline.spec.ts) | 设备页的旧移除操作不会删除另一标签刚写入的副本 |

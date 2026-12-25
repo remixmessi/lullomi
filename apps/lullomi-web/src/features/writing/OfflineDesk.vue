@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,ref,shallowRef} from 'vue'
-import {useRoute} from 'vue-router'
+import {useRoute,useRouter} from 'vue-router'
+import {offlineCopyLocation} from '../account/offlineLocation'
 import {CloudOff,CloudUpload,Download,Plus} from '@lucide/vue'
 import {list,message,Problem,saveText,type Chapter,type Draft,type S} from '../../shared/http'
 import {copies,copyWriter,matchingCopy,offlineOwner,papers,protectDraft,session,type Copy,type PaperCache} from '../../shared/session'
@@ -9,6 +10,7 @@ import {acceptDraft} from './paperCache'
 import {copyChapter,offlineTarget} from './copyTarget'
 import Modal from '../../shared/Modal.vue'
 const props=defineProps<{cache:PaperCache}>(),user=session(),route=useRoute()
+const router=useRouter()
 const data=props.cache,scope=data.base+'/chapters/'
 const busy=ref(true),error=ref(''),dirty=ref(false),composing=ref(false),notice=ref('')
 const saveFailed=ref(false)
@@ -55,11 +57,12 @@ function change(){
      if(seq!==generation)return
      if(!fresh.some(c=>c.key===row.key&&c.request===row.request)){failed();return}
      local.value=fresh;selected.value=row.key;notice.value='其他标签页已修改，已保留两份稿件'
+     if(route.query.copy===next.key)void router.replace(offlineCopyLocation(data,row))
    }
    dirty.value=false
  }).catch(()=>{if(seq===generation)failed()})
 }
-function select(id:string){
+function select(id:string,updateRoute=true){
  if(composing.value||dirty.value||busy.value)return
  const item=local.value.find(c=>c.key===id),draft=drafts.value.find(d=>d.chapter_id===id)
  if(!item&&!draft){
@@ -68,6 +71,12 @@ function select(id:string){
    return
  }
  selected.value=id;writer=copyWriter(item);text.value=item?textOf(item):draft!.plain_text
+ // 切章和同步后的正式章映射都经过这里。刷新时按地址恢复同一份稿件。
+ const chapter=item ? copyChapter(item,data.owner,data.base) : id
+ if(updateRoute && chapter && (route.params.chapter!==chapter || route.query.copy!==item?.key)){
+   const target=item ? offlineCopyLocation(data,item) : '/book/'+data.book+'/write/'+chapter
+   void router.replace(target)
+ }
  if(error.value===readOnlyMessage)error.value=''
 }
 function start(){title.value='';volume.value='';create.value=true}
@@ -96,7 +105,11 @@ async function refresh(target?:string,previous?:Copy){
      error.value=requested!==undefined?'指定的本机副本已不存在或不属于本章，请返回设备页重新选择。':id?'此章节不在本机缓存中，写作台保持只读。':readOnlyMessage
      return
    }
- }else if(previous&&target===previous.key&&!rows.some(c=>c.key===target)){
+   // 保留普通章节链接，避免共享设备重新登录后要求打开私有副本。
+   busy.value=false
+   return select(target,false)
+ }
+ if(previous&&target===previous.key&&!rows.some(c=>c.key===target)){
    const client=previous.newChapter?.id
    target=client?cache.chapters.find(c=>c.client_chapter_id===client)?.id||'':previous.path.slice(scope.length)
  }
