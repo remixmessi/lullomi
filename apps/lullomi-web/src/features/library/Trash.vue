@@ -2,14 +2,8 @@
 import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  BookOpen,
-  ChartNoAxesColumn,
-  Clock,
   History,
-  Library,
   Search,
-  Trash2,
-  UserRound,
   RotateCcw,
   RefreshCw,
   ArrowUpRight,
@@ -143,17 +137,6 @@ onMounted(() => load())
 </script>
 <template>
   <main class="workspace">
-    <aside class="rail stack">
-      <h2>个人空间</h2>
-      <div>
-        <RouterLink class="item" to="/"><BookOpen />作品书架</RouterLink>
-        <RouterLink class="item" to="/library"><Library />创作资源</RouterLink>
-        <RouterLink class="item" to="/stats"><ChartNoAxesColumn />创作数据</RouterLink>
-        <RouterLink class="item" to="/tasks"><Clock />任务中心</RouterLink>
-        <RouterLink class="item chosen" to="/trash"><Trash2 />回收站</RouterLink>
-      </div>
-      <RouterLink class="item" to="/account"><UserRound />个人设置</RouterLink>
-    </aside>
     <section class="stack" :aria-busy="busy">
       <header class="row between wrap">
         <h1>回收站</h1>

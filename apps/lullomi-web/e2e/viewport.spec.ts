@@ -8,6 +8,8 @@ async function checkPage(page: Page) {
     const main = document.querySelector('main')!.getBoundingClientRect()
     return {
       width: root.clientWidth,
+      left: main.left,
+      railWidth: document.querySelector('.rail')!.getBoundingClientRect().width,
       overflow: root.scrollWidth - root.clientWidth,
       headerWidth: top.width,
       mainWidth: main.width,
@@ -17,12 +19,15 @@ async function checkPage(page: Page) {
   })
   expect(layout.overflow).toBe(0)
   expect(layout.headerWidth).toBe(layout.width)
-  expect(layout.mainWidth).toBe(layout.width)
-  expect(layout.gap).toBeCloseTo(0)
+  const left = layout.width > 820 ? layout.railWidth : 0
+  expect(layout.left).toBeCloseTo(left)
+  expect(layout.mainWidth + left).toBeCloseTo(layout.width)
+  if (layout.width > 820) expect(layout.gap).toBeCloseTo(0)
+  else expect(layout.gap).toBeLessThanOrEqual(110)
   expect(layout.bottom).toBeGreaterThanOrEqual(page.viewportSize()!.height)
 }
 
-test('创作资源随窗口伸缩，侧栏贴左到底，手机导航保持单行', async ({ page }) => {
+test('创作资源随窗口伸缩，侧栏贴左到底，手机主导航与栏目各占一行', async ({ page }) => {
   await start(page)
   await page.goto('/library')
   await expect(page.getByText('导入资料或新建手记，之后可按作品授权引用。')).toBeVisible()
@@ -37,7 +42,7 @@ test('创作资源随窗口伸缩，侧栏贴左到底，手机导航保持单�
     await checkPage(page)
     const box = (await rail.boundingBox())!
     expect(box.x).toBe(0)
-    expect((await page.locator('.workspace > section').boundingBox())!.height).toBeCloseTo(
+    expect((await page.locator('main.workspace').boundingBox())!.height).toBeCloseTo(
       box.height,
     )
     expect(box.y + box.height).toBeCloseTo(height)
@@ -49,24 +54,28 @@ test('创作资源随窗口伸缩，侧栏贴左到底，手机导航保持单�
   for (const width of [820, 390, 320]) {
     await page.setViewportSize({ width, height: 640 })
     await checkPage(page)
-    expect((await rail.boundingBox())!.height).toBeLessThan(60)
-    if (width >= 390)
-      expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(rail.locator('nav')).toHaveCount(2)
+    for (const nav of await rail.locator('nav').all()) {
+      expect((await nav.boundingBox())!.height).toBeLessThan(50)
+      if (width >= 390) expect(await nav.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
   }
   await page.setViewportSize({ width: 1280, height: 360 })
   await button(page, '新建手记').click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await button(page, '关闭').click()
+  await expect(rail.getByRole('link', { name: '回收站' })).toHaveCount(0)
+  await rail.getByRole('link', { name: '作品书架' }).click()
   await rail.getByRole('link', { name: '回收站' }).click()
   await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
 })
 
-test('书架和无侧栏页面使用可用宽高，长内容可以滚到末尾', async ({ page }) => {
+test('书架和任务页使用可用宽高，长内容可以滚到末尾', async ({ page }) => {
   await start(page)
   await page.setViewportSize({ width: 2560, height: 1440 })
   await checkPage(page)
   const banner = (await page.locator('.landscape').boundingBox())!
-  expect(banner.width).toBeGreaterThanOrEqual(2560 - 96)
+  expect(banner.width).toBeGreaterThanOrEqual(2560 - (await page.locator('.rail').boundingBox())!.width - 96)
   await page.setViewportSize({ width: 390, height: 640 })
   await checkPage(page)
   const footer = page.locator('footer')

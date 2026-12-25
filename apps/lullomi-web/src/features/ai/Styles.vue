@@ -4,14 +4,35 @@ import {api,list,useAction,type S,type Book} from '../../shared/http'
 const {error,busy,run}=useAction(),books=ref<Book[]>([]),book=ref(''),scene=ref('general'),text=ref(''),proposals=ref<S['StyleProposalInfo'][]>([]),styles=ref<S['StyleInfo'][]>([]),index=ref(0)
 const proposal=computed(()=>proposals.value[index.value]),status:Record<string,string>={approved:'已授权',revoked:'已撤销',pending:'待审核',rejected:'已拒绝'}
 const url=computed(()=>'/projects/'+book.value+'/style-profiles')
+const savedScene = ref(scene.value)
+function allowLeave() {
+  const dirty = text.value || scene.value !== savedScene.value
+  return !dirty || confirm('文风有未保存的修改，确定离开吗？')
+}
+defineExpose({ allowLeave })
 async function load(){
  const selectedId=proposal.value?.id;proposals.value=(await list<S['StyleProposalInfo']>('/style-proposals')).filter(s=>s.status==='pending');index.value=Math.max(0,proposals.value.findIndex(s=>s.id===selectedId))
  styles.value=book.value?await list(url.value):[]
 }
 onMounted(()=>run(async()=>{books.value=await list('/projects');book.value=books.value[0]?.id||'';await load()}))
-function decide(decision:string){run(async()=>{await api('/style-proposals/'+proposal.value.id+'/decisions','POST',{decision,project_id:book.value||null,scene:scene.value});await load()})}
+function decide(decision: string) {
+  run(async () => {
+    const submitted = { decision, project_id: book.value || null, scene: scene.value }
+    await api('/style-proposals/' + proposal.value.id + '/decisions', 'POST', submitted)
+    if (decision === 'approve') savedScene.value = submitted.scene
+    await load()
+  })
+}
 function approve(id:string,decision:string){run(async()=>{await api(url.value+'/'+id+'/approve','POST',{decision});await load()})}
-function create(){run(async()=>{await api(url.value,'POST',{method_text:text.value,scene:scene.value});text.value='';await load()})}
+function create() {
+  run(async () => {
+    const submitted = { method_text: text.value, scene: scene.value }
+    await api(url.value, 'POST', submitted)
+    savedScene.value = submitted.scene
+    if (text.value === submitted.method_text) text.value = ''
+    await load()
+  })
+}
 </script>
 <template>
 <p v-if="error" class="error">{{error}}</p><div class="grid"><section class="card stack"><h2>待审核文风 · {{proposals.length}}</h2><template v-if="proposal"><select v-if="proposals.length>1" v-model="index" aria-label="待审候选"><option v-for="(p,i) in proposals" :key="p.id" :value="i">{{p.method_text.slice(0,32)}}</option></select><article class="prose">{{proposal.method_text}}</article><p>仅授权这段摘编。拆书原文、原书人物和设定不会作为文风内容发送。</p><button @click="decide('reject')" class="danger" :disabled="busy">拒绝候选</button></template><p v-else>暂无待审摘编。可从拆书报告摘编写法，或手动建立个人文风。</p><RouterLink to="/study">我的拆书</RouterLink></section>

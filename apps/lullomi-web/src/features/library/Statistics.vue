@@ -3,14 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ArrowUpRight,
-  BookOpen,
   CalendarDays,
-  ChartNoAxesColumn,
-  Clock,
-  Library,
   PenLine,
-  Trash2,
-  UserRound,
 } from '@lucide/vue'
 import { api, project, list, useAction, type Book, type S } from '../../shared/http'
 import Modal from '../../shared/Modal.vue'
@@ -99,17 +93,6 @@ onMounted(init)
 </script>
 <template>
   <main class="workspace">
-    <aside class="rail stack">
-      <h2>个人空间</h2>
-      <div>
-        <RouterLink to="/" class="item"><BookOpen />作品书架</RouterLink>
-        <RouterLink to="/library" class="item"><Library />创作资源</RouterLink>
-        <RouterLink to="/stats" class="item chosen"><ChartNoAxesColumn />创作数据</RouterLink>
-        <RouterLink to="/tasks" class="item"><Clock />任务中心</RouterLink>
-        <RouterLink to="/trash" class="item"><Trash2 />回收站</RouterLink>
-      </div>
-      <RouterLink to="/account" class="item"><UserRound />个人设置</RouterLink>
-    </aside>
     <section class="stack">
       <header class="row between wrap">
         <h1>创作数据</h1>
@@ -135,11 +118,9 @@ onMounted(init)
           >
         </div>
       </header>
-      <nav class="tabs">
-        <span class="active">字数与目标</span
-        ><RouterLink v-if="book" :to="'/book/' + id + '/releases'">存稿与发布记录</RouterLink
-        ><RouterLink to="/usage">模型用量</RouterLink>
-      </nav>
+      <div v-if="book" class="row">
+        <RouterLink :to="'/book/' + id + '/releases'">存稿与发布记录<ArrowUpRight /></RouterLink>
+      </div>
       <form v-if="period === 'custom'" class="row wrap dates" @submit.prevent="range">
         <label>开始日期<input type="date" v-model="start" required :disabled="busy" /></label
         ><label>结束日期<input type="date" v-model="end" required :disabled="busy" /></label
@@ -286,9 +267,6 @@ onMounted(init)
   </main>
 </template>
 <style scoped>
-.rail h2 {
-  padding: 0 14px;
-}
 .controls select {
   width: auto;
   max-width: min(240px, 80vw);

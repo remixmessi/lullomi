@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {SlidersHorizontal,ArrowLeft,BookOpen,CloudCheck,Download,FolderOpen,Monitor,UserRound,Upload,Clock,ChartNoAxesColumn,Type,Library} from '@lucide/vue'
+import {SlidersHorizontal,ArrowLeft,BookOpen,CloudCheck,Download,FolderOpen,Monitor,UserRound,Upload,Clock,Type,Library} from '@lucide/vue'
 import {api,list,saveText,useAction,type S} from '../../shared/http'
 import {allowOffline,copies,discardCopy,papers,session,type Copy} from '../../shared/session'
 import Profile from './Profile.vue'
@@ -31,16 +31,14 @@ function revoke(id:string){if(confirm('确定要撤销该设备的会话？'))ru
 </script>
 <template>
 <main class="workspace">
-<aside class="rail stack"><h2>个人设置</h2><div>
+<Teleport v-if="section!=='usage'" defer to="#section-nav"><nav aria-label="个人设置"><h2>个人设置</h2><div>
 <RouterLink class="item" to="/profile" :class="{chosen:section==='profile'}"><UserRound/>账号资料</RouterLink>
 <RouterLink class="item" to="/preferences" :class="{chosen:section==='preferences'}"><Type/>写作偏好</RouterLink>
 <RouterLink class="item" to="/account" :class="{chosen:['account','export','restore','close-account'].includes(section)}"><Library/>个人空间与数据</RouterLink>
 <RouterLink class="item" to="/automatic" :class="{chosen:section==='automatic'}"><SlidersHorizontal/>AI 自动调用</RouterLink>
 <RouterLink class="item" to="/devices" :class="{chosen:section==='devices'}"><Monitor/>设备与离线</RouterLink>
-<RouterLink class="item" to="/usage" :class="{chosen:section==='usage'}"><ChartNoAxesColumn/>用量与费用</RouterLink>
-<RouterLink class="item" to="/tasks"><Clock/>任务与通知</RouterLink>
-</div><RouterLink to="/" class="item back"><ArrowLeft/>返回书架</RouterLink></aside>
-<section class="stack"><header class="row between wrap"><div><h1>{{titles[section]}}</h1><p>{{me.username}}　·　{{user.shared?'共享设备':'个人设备'}}</p></div><RouterLink v-if="section!=='account'" to="/account"><ArrowLeft/>个人空间</RouterLink></header>
+</div><RouterLink to="/" class="item back"><ArrowLeft/>返回书架</RouterLink></nav></Teleport>
+<section class="stack"><header class="row between wrap"><div><h1>{{titles[section]}}</h1><p>{{me.username}}　·　{{user.shared?'共享设备':'个人设备'}}</p></div><RouterLink v-if="section!=='account' && section!=='usage'" to="/account"><ArrowLeft/>个人空间</RouterLink></header>
 <p class="error" role="alert" v-if="error">{{error}}</p>
 <Usage v-if="section==='usage'"/>
 <Profile v-if="section==='profile'"/>

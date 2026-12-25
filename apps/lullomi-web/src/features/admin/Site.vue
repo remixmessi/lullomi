@@ -239,9 +239,9 @@ function selectProfile(k: string, n: number) {
 </script>
 <template>
   <main v-if="user.me?.is_staff" class="workspace site">
-    <aside class="rail stack">
-      <h2>站点管理</h2>
-      <div>
+    <Teleport defer to="#section-nav">
+      <nav aria-label="站点管理">
+        <h2>站点管理</h2>
         <button
           v-for="[k, v, icon] in sections"
           class="item"
@@ -252,9 +252,9 @@ function selectProfile(k: string, n: number) {
         >
           <component :is="icon" />{{ v }}
         </button>
-      </div>
-      <RouterLink to="/" class="item"><ArrowLeft />返回书架</RouterLink>
-    </aside>
+        <RouterLink to="/" class="item"><ArrowLeft />返回书架</RouterLink>
+      </nav>
+    </Teleport>
     <section class="stack">
       <header class="row between wrap">
         <h1>{{ title }}</h1>
