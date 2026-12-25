@@ -164,8 +164,9 @@ def invoke(n, payload: dict, model_id: str | None, node: dict, refs: dict, check
         {"role": "user", "content": encode(body)},
     ]
     history = restored_history(refs, checkpoint, tools, context)
+    thinking = {}
     while True:
-        request = ChatRequest(initial + tool_messages(history), declarations(tools))
+        request = ChatRequest(initial + tool_messages(history), declarations(tools), thinking)
         output = engine.invoke(n, request, model_id)
         if not isinstance(output, ToolBatch):
             return output

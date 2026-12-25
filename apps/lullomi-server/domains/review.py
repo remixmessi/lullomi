@@ -25,7 +25,6 @@ from worker import engine
 
 from . import models as m
 from . import services as s
-from .connections import permission, profile
 from .resources import context
 
 CHECKS = (
@@ -80,8 +79,7 @@ def checks(request):
 
 
 def review_plan(b, data):
-    permission(b.owner_id, b.project_id)
-    connection, model = profile(b.owner_id, data.model_profile_id)
+    _, _, access = engine.model_access(b, data.model_profile_id)
     params = data.model_dump(mode="json", exclude={"preview_hash"})
     require(
         data.scope in ("all", "selected", "volume")
@@ -93,14 +91,12 @@ def review_plan(b, data):
         one(m.Volume, **scope(b), id=data.volume_id)
         chapters = chapters.filter(volume_id=data.volume_id)
     prepare(b, params, data.chapter_ids or list(chapters.values_list("id", flat=True)))
-    return params, digest(
-        [b.id, b.order_version, params, connection.endpoint_version, model.lock_version]
-    )
+    return params, digest([b.id, b.order_version, params, access]), access
 
 
 @api.post(B + "/reviews/preview")
 def review_preview(request, project_id: UUID, branch_id: UUID, data: BatchReview):
-    params, token = review_plan(branch(request.user.id, project_id, branch_id), data)
+    params, token, _ = review_plan(branch(request.user.id, project_id, branch_id), data)
     return {"preview_hash": token, "chapter_ids": [row[0] for row in params["targets"]]}
 
 
@@ -111,10 +107,15 @@ def batch_review(request, project_id: UUID, branch_id: UUID, data: BatchReview):
         b = branch(uid, project_id, branch_id, True)
 
         def submit():
-            params, token = review_plan(b, data)
+            params, token, access = review_plan(b, data)
             require(data.preview_hash is None or data.preview_hash == token, 409, "stale_preview")
             t = engine.submit(
-                uid, params, "review", digest([request.path, request.headers["Idempotency-Key"]]), b
+                uid,
+                params,
+                "review",
+                digest([request.path, request.headers["Idempotency-Key"]]),
+                b,
+                expected_access=access,
             )
             return {"task_id": t.id, "total": len(params["targets"]) * len(data.checks)}
 

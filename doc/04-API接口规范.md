@@ -2,7 +2,7 @@
 
 [设计目录](./README.md) · REST 与 SSE 契约及实现说明 · [数据库详细设计](./03-数据库详细设计.md) · [后端交付要求](./14-后端交付与验收清单.md)
 
-当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。235 条路径、288 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
+当前服务端以[OpenAPI 快照](./api/openapi-v1.json)和[接口交接](./16-后端接口交接.md)为准。236 条路径、289 个操作均有成功响应定义，JSON 响应声明顶层字段或分支类型。可扩展的流程定义、任务上下文、提案和用户自定义属性仍有动态字段。第 7 节规定每批后端如何核验契约，实测范围见[验证记录](./15-后端实现与验证记录.md)。
 
 ## Web 联调契约
 
@@ -26,7 +26,7 @@
 | 单段引用 | POST B/context/preview 和 POST B/tasks 可带 reference_passage，包含 chapter_id、revision_id、paragraph_id。仅限目标章之前、截止范围内的生效定稿，不与同章 reference_chapter_ids 共用。遵守视角与排除项。版本或可见段落失效返回 409，越过截止章、重复选章或必要内容超过容量返回 422。预览、入队、执行前重验，引用本身不触发任务 |
 | 个人回收站 | GET /me/trash 的 kind 取 project、chapter 或 asset，可选 q 按标题检索，cursor、limit 分页。仅本人已删除和待启用条目，含 deleted_at、is_deleted、lock_version，不返回正文。作品另列主线可见章数。章节仅限可访问作品主线，含项目、分支、order_version 和 can_restore。原卷失效须先恢复并启用原卷。GET /projects?trash=true 仍只列已删除作品 |
 | 恢复与启用 | 作品 P、章节 C、素材 /resources/{id} 分别 DELETE 原路径，依次 POST 同路径的 /restore 和 /enable。恢复仅清除删除标记。中断后重新读取，待启用项只发 /enable。作品和素材可附带双引号的 If-Match 锁版本，章节必须使用目录版本，下一步取上一步响应的新版本。错版返回 412。作品恢复关闭外发，删除素材撤销作品授权，恢复后须重新 PUT grants。原修订保留，失效证据不自动恢复 |
-| 目录与批次 | GET B/chapter-operations 分页读取历史。分析和批量审稿分别取 analysis/preview 与 reviews/preview 的 preview_hash，确认重验版本。GET /studies/{study_id}/manifest 按需读取原件边界 |
+| 目录与批次 | GET B/chapter-operations 分页读取历史。分析和批量审稿分别取 analysis/preview 与 reviews/preview 的 preview_hash，绑定章稿范围、模型执行版本和外发授权。确认时重算，入队前再次核验授权摘要。换版返回 409 stale_preview，不写任务或分析项。GET /studies/{study_id}/manifest 按需读取原件边界 |
 | 分析进度 | GET T/items 按页返回各章状态。revision_seq 为分析所用修订序号，proposal_count 为当次提取数，missing_evidence_count 为其中未找到连续原文引文的条数。三项均可为 null，未知或失效不能当成零。同版复用限当前分支、相同配置且创建时已存在的结果。章节改稿后旧统计不再作为依据。失败原因取 GET T 的 queue_reason，不从单章推断 |
 | 失败复核 | 读取 GET T 和 GET T/trace 的执行代次、节点轨迹及已有输出。复核后按可用动作提交 POST T/actions，action 取 retry_node，expected_generation 取当前执行代次。仅当预置流程只剩一项审核时指明该项。外部请求未决不能自动重发 |
 | 备份计划 | 仅管理员可读写 /admin/policy。GET 返回 backup_configured（已指定独立的备份目录，未检测磁盘写权限）和 backup_time_utc。PATCH 支持两位小时及分钟的 UTC 时间，默认 00:00，非法时间返回 422。只改 retention 不重置时刻。目录路径由部署端管理，注销预览只返回保留份数 |
@@ -53,6 +53,25 @@
 | 创作统计 | GET P/statistics 使用个人 timezone，默认 UTC。可传 from_date、to_date，或 days 为 1～31，配可选 to_date 返回含结束日、空日补零的 daily。范围只过滤字数增量和模型用量。today_delta、today_net、week_net、month_net 固定按当前日历计算，周一为一周起点。draft_chapters、review_chapters、inventory_words 分列草稿、当前版本待审候选章和未发布定稿字数。PUT P/goals 使用 period、metric、target，日、周、月和完本字数目标分别为 daily、weekly、monthly、total，target 留 null 清除 |
 | 迁移 | POST /me/exports 的 include_books 与 include_library 默认为 true，include_study_source 默认 false。新包 v3，兼容 v2。整书导出用 POST P/exports 且 format 为 backup。上传预览使用 multipart 的 file，提交带 Idempotency-Key。恢复同名作品时新增独立副本，模型与文风需重新确认 |
 
+### 个人模型配置
+
+SD-23、24，A10、U12。沿用个人会话、写请求 CSRF 和有效连接归属检查。字段类型见 [ModelSettings 与 ModelProfileInfo](./api/openapi-v1.json)。
+
+- POST /connections 和 POST /connections/{connection_id}/profiles 可附 settings 对象。省略时保留原请求行为，后者继续要求 Idempotency-Key，同名模型复用原配置。GET /connections 的 profiles 逐个返回 id、lock_version、model_name、单价、币种和 settings。旧配置读回默认值。
+- PATCH /connections/{connection_id}/profiles/{profile_id} 提交 lock_version、完整 settings 和 Idempotency-Key。settings 内省略的选项恢复默认值。只修改该模型的设置，保留名称、单价、密钥、地址和授权。返回更新后的 ModelProfileInfo。值未变时版本不变。单改别名只递增编辑版本，保留连接测试时间、预览和历史任务的有效性。其余设置变化更新执行版本并清空测试时间。先验本人、有效父级和现有地址授权，再做同键重放和基准检查。跨账号或父级不匹配返回 404，未授权返回 403，版本过期或同键异参返回 409，缺少幂等键、未声明字段和不兼容选项返回 422。不生成任务或 SSE 事件。幂等键要求按模型编辑操作识别，账号 PATCH /me 仍只要求会话和 CSRF。
+- POST /connections/{connection_id}/test 可用查询参数 profile_id 指定该连接下的模型，省略时沿用原默认选择。测试只发送合成文字，复用当前配置、计量和重放规则。更换接口协议会关闭不兼容的选项，标准思考预算不足时改成不指定，按原流程重新授权。
+
+| settings 字段 | 约束和执行方式 |
+| --- | --- |
+| alias | 默认空，去除首尾空白后最多 60 个可打印字符。用于显示、搜索，模型请求和用量仍用 model_name |
+| context_window、max_tokens | 默认 null。取值为 1～2147483647 的整数。同时填写时最大输出小于窗口。输入按字符估算，包含本地及原生搜索工具声明、历史和当前模型实际回放的思考块，另预留明确指定的最大输出。超出时以 required_context_too_long 阻止发送，保留原任务的上下文限制 |
+| thinking_levels、default_thinking_level | 支持 off、minimal、low、medium、high、xhigh、max，去重由调用方负责，服务端拒绝重复并按此顺序排列。默认空列表、不指定强度。选择后缺省取首个已选等级。有非 off 等级时还可选 omit 省略思考参数 |
+| thinking_protocol、reasoning_effort | legacy 为标准，adaptive 为自适应，作用于 Anthropic Messages。标准思考启用时最大输出须超过 1024。Chat Completions 与 OpenCode Go 可设 auto、send、omit。自动在非 off 档发送，强制发送时 off 映射为 none，不发送时忽略该参数。无默认档或选择 omit 时均不发送 |
+| supports_images、supports_documents、available_for_subagents | 分别标记图片输入、PDF 输入和允许作为子任务候选。均默认关闭，独立于文件上传、自动调用策略、绑定和外发授权 |
+| native_web_search、fast_mode、allow_empty_thinking_signature | 默认关闭。原生搜索限 Responses 和 Anthropic Messages。Fast 仅对 Responses 请求 priority 档。Anthropic Messages 的本轮工具往返按原序回放签名思考（含空文本）和 redacted_thinking。无签名的普通思考须显式开启回放，限同一模型执行版本。其余协议提交不兼容开关返回 unsupported_model_option |
+
+提交模型任务时，服务端在同一事务内锁定相关连接和模型，复核执行版本并写入任务、派发事件和幂等回执。先提交的执行配置变更使旧确认返回 409，后到的编辑等待入队事务结束。若在入队后、领取前修改执行配置，Worker 将旧任务标为 `stale`，不会外发。
+
 ### 新书连续策划与确认建书
 
 下表 D 为 `/api/v1/me/book-discussions`，R 为 `D/{task_id}`，仅当前作者可访问。所有 POST 均校验会话和 CSRF。除只读预览外，写入还要求 `Idempotency-Key`。同键同参返回原回执，同键改参返回 409。仅在作者主动核对时重用原键。依赖 [0005 任务归属变更](./03-数据库详细设计.md#5-作品拆书与个人策划任务的归属约束)。发送时若旧任务归属约束阻止写入，返回 `409 discussion_upgrade_required`，`retryable=false`。本轮未入队、未调用模型、未占用幂等键。保留问题，[升级数据库](../README.md#已有库增量升级)后由作者主动重发。其他冲突不使用此错误码。
@@ -76,7 +95,13 @@
 
 续聊或建书先锁作者再锁末轮。默认 `mode=continue` 接受已完成、已失败、已取消的末轮。`fork` 从本人任一已完成轮分支，保留原后续。`steer` 在同一事务停止排队或运行的末轮并登记重写后的完整问题，失败时原任务不变。并发续聊和建书仅一个成功，过期返回 `409 discussion_changed`，状态不符返回 `409 discussion_pending`。账号禁止外发或地址未授权返回 403，跨账号返回 404，目标换版、外发内容与预览不符或旧回复授权失效返回 409。排队已满返回 429。外部结果不明保留 `uncertain`，不自动重发。
 
-`context_chars` 默认 64000，可选 4096～120000。按序列化请求字符计数，不等于模型 Token 窗口。`compact=true` 手动整理早期问答。自动压缩在接近预算时触发，保留原历史、当前草案和锁定项。即使不带历史也无法容纳时返回 413。选择 `tools=true` 时，最多三轮只读检索、四次模型请求。旧客户端未传工具、压缩和预览校验值时仍可按默认方式连续对话。
+新书对话的预览和发送都从模型管理读取配置。`profile_version` 取所选模型的 `lock_version`，仅有别名变化时允许沿用旧版本。`limit` 按 `context_window` 减去明确设置的 `max_tokens` 计算，未设置窗口时采用原默认 64000 字符。按字符估算输入，具体 Token 数以服务商为准。`compact=true` 手动整理早期问答。自动压缩在接近预算时触发，保留原历史、当前草案和锁定项。即使不带历史也无法容纳时返回 413。选择 `tools=true` 时，最多三轮只读检索、四次模型请求。旧客户端未传工具、压缩和预览校验值时仍可按默认方式连续对话。
+
+新请求省略 `context_chars`。旧页面若显式发送该字段（原范围 4096～120000 的整数），仅允许找回本人在原路径下的已提交请求。
+
+- 旧页面直发重试会先重新预览。服务端只返回本人可见、能用原提交回执和完整请求指纹核实的历史预览。没有匹配的快照返回 422。
+- 提交时必须复用原幂等键。原参数和 `If-Match` 一致才返回 202 和原 `task_id`。同键异参返回 `409 idempotency_conflict`，原对话已删除返回 404。未使用的键配旧预算返回 422，不占用该键，也不创建任务。此时应刷新页面后重新预览。
+- 省略该字段的重试也能匹配旧版序列化补入默认值 64000 的回执。非默认旧预算须原样传回。两种重放都不会再次外发。
 
 读快照后以 `last_seq` 订阅。只将同代 `delta.data.text` 追加到 `partial`。收到 `tool_completed` 重置片段并显示工具、轮次、命中数。收到 `queue_changed`、`usage`、状态或终态事件后重读快照。已完成回复以校验后的 `turns` 为准。旧版原始模型分片不回放。
 
@@ -91,7 +116,7 @@
 | `POST C/proofreading` | 传 `base_revision_id`，200 返回 `revision_id`、`items` 和 `truncated`。最多 500 个码点范围，检查重复标点、配对符号、行尾空格。无模型、无写入。 |
 | `POST /workflows/presets` | 传 `mode`、`collaboration`，可选标题、作品、规划开关、审核人、检查项和暂停点，200 返回个人流程版本。使用 `workflow_version_id` 另行预览和授权。无效组合 422。关闭审核时预览返回 `disabled`，必经确认依赖缺失时拒绝执行。 |
 | `POST B/outline-proposals` | 提交 title、mode 和 Idempotency-Key。自由提案用 free。引导用 wizard，可传 guide 并留空 body。guide.step 为 0～4，fields 可含 0～20 项，每项的键和值都不能为空，locked 只能引用 fields 中的键。空 fields 表示作者已清空全部引导字段。引导锁定在编辑器内生效，另存待审提案，返回 proposal.guide，不改写已采纳的大纲 |
-| 已有作品对话策划 | mode=dialogue 传 body 和 model_profile_id，使用三方案时加 discussion，包含 endpoint_version、profile_version 以及可选的 source 对象（id、lock_version）。返回 task_id。连接变化或来源过期返回 409，跨书拒绝。Worker 复核来源，只发送本轮问题及指定的单份参考正文。一次生成三个标题和正文各不重复的方案，输出格式错误时不写半组提案。省略 discussion 沿用单提案模式 |
+| 已有作品对话策划 | mode=dialogue 传 body 和 model_profile_id，使用三方案时加 discussion，包含 endpoint_version、profile_version 以及可选的 source 对象（id、lock_version）。返回 task_id。连接、模型配置变化或来源过期返回 409，跨书拒绝。对话、滚动细纲、组合重做均在入队时复核本次读取的目标，换版返回 409 target_changed。Worker 复核来源，只发送本轮问题及指定的单份参考正文。一次生成三个标题和正文各不重复的方案，输出格式错误时不写半组提案。省略 discussion 沿用单提案模式 |
 | `POST B/outline-proposals/compose` | 传 `title` 和 1～30 个有序 `parts`。每项带 `item_id`、`lock_version`、唯一 `label`，可选 `start`、`end`、`locked`。可组合自由、向导、对话提案，来源锁向下保留。返回 200 与待审方案，不请求模型。旧来源变更返回 409 |
 | `POST B/outline-proposals/{item_id}/regenerate` | 传当前组合的 `lock_version`、`labels`、`instruction`、`model_profile_id`。仅发送指定片段和锁定约束。返回 202 与 `task_id`。重做结果保留未选片段，另存待审方案。未知标签 422，锁定或过期 409。普通对话、滚动细纲和二次组合在采纳时复核授权。历史 AI 提案缺少来源任务时只供回看 |
 | `POST /workflows/{version_id}/simulate` | 传 `node_id` 和 `prior`，键恰好为节点引用的上游 ID。条件或人工确认返回 200 与 `mode=isolated`、`state`、`matched`。多余或缺失输入 422，未重新绑定 409。无需幂等键，无模型调用和业务写入 |
@@ -101,7 +126,7 @@
 | `GET B/outlines/{id}/versions` | 按新到旧分页。`GET …/versions/{version}/compare?to=2` 返回两个版本和统一差异。`POST …/versions/{version}/restore` 带当前 `lock_version`，追加标题和内容版本。保留当前关联，锁定项或过期基准返回 409 |
 | `GET B/entity-types`、`GET/POST B/entity-types/{id}/versions` | 列出各类型最新版或读取指定类型历史。用最新版本 ID 加 `world_id`、`name`、`schema_json` 新增版本，旧对象维持原模板。`POST B/entities/{id}/upgrade` 指定 `target_type_id`、`lock_version`，可传 `rename` 和 `defaults`。拒绝跨类型、字段冲突、类型不符和覆盖原值 |
 | `GET B/resources/search?q=关键词` | 只搜索授予本书的资料。返回资源 ID、校验值、页码、段落号及匹配片段。个人库 `GET /resources?q=关键词` 另可按标题和标签检索。`POST B/resources/{id}/analyze` 带 `model_profile_id` 和可选 `query`。`mode=organize` 的整理建议在任务详情 `resource_proposal` 中，`mode=plot` 生成有来源的剧情提案。两者需作者另行保存或接受 |
-| `POST B/context/preview`、`POST B/tasks` | 写作可指定 `reference_chapter_ids`、`through_chapter_id`、`asset_ids`、`asset_query` 和 `context_chars`。以当前稿件和必需约束为先，获准的匹配片段按关键词命中和章节先后排序，最多保留 50 段。默认 64,000 个序列化字符，可设 1,024～1,000,000。预览返回 `characters`、`truncated`、`omitted_passages`、`reason`，不等同于供应商 Token 数。提交可回传 `context_hash` 防止资料在预览后变化。必需输入过长或锁定与排除冲突返回 422。工作流会在每步调用前检查组合后的实际输入 |
+| `POST B/context/preview`、`POST B/tasks` | 写作可指定 `reference_chapter_ids`、`through_chapter_id`、`asset_ids`、`asset_query` 和 `context_chars`。以当前稿件和必需约束为先，获准的匹配片段按关键词命中和章节先后排序，最多保留 50 段。默认 64,000 个序列化字符，可设 1,024～1,000,000。预览返回 `characters`、`truncated`、`omitted_passages`、`reason`，不等同于供应商 Token 数。提交可回传 `context_hash` 校验预览后是否更换资料、审稿检查项、连接或生效模型设置。校验涵盖候选、备用、启用的流程节点与临时覆盖。提交或入队复核失败返回 409 stale_context，需重新预览。必需输入过长或锁定与排除冲突返回 422。工作流会在每步调用前检查组合后的实际输入 |
 | `GET T/coverage` | 读取已完成的分析清单、复用数与 `active`。逐章状态另见 `GET T/items`。更换原文或重排后检查历史结果的有效性，旧清单不再作为当前覆盖证明 |
 | `POST /workflows/{version_id}/submit` | 站内审核通过后出现在 `GET /public/workflows`。`POST /public/workflows/{public_id}/install` 创建个人副本，接收方在 `POST /workflows/{version_id}/bind` 单独绑定。Agent 提示词只允许纯文本与 `{{ instruction }}`、`{{ draft }}` 或已映射的变量名，变量值不会再次作为模板执行 |
 | `POST /me/restores/preview` | 另列 `duplicate_notes`、`duplicate_studies`、`pending_styles` 和 `requires_binding`。不带作品时文风恢复到 `GET /style-proposals`，需重新选书批准。审核记录作为私人笔记保存，按 `GET /resources?kind=review_history` 读取。未采纳的跨站滚动章纲与资料提案仅供回看 |
@@ -359,7 +384,7 @@ SSE 事件按任务单调编号。事件类型包括 queued、started、node_sta
 | POST /studies、GET /studies、GET S、DELETE S | 本人上传 multipart 字段 file。TXT、Markdown 的查询参数 encoding 可为 utf-8（默认）、gb18030、big5 或带 BOM 的 utf-16。DOCX 和文字 PDF 省略编码。返回 study_id、version_id、title、manifest。详情另含 source_available、章节键与校验值。解析不调用模型 |
 | GET S/runs | 仅列本人历次运行和来源状态。source_version 为当次目录版本号，selected_count 为选章数。covered_count 按最新冻结报告统计完整覆盖章数，无报告为 null。report_generation 取最新报告代次，report_generations 降序列出可回看代次，partial 标识最新报告是否有缺口 |
 | PUT S/manifest、POST S/preview | 修订目录传 chapters，If-Match 使用双引号包围的 version_id。预览由服务端绑定当前版本，提交 scope、chapter_ids、dimensions、可选 template_version_id 和 model_profile_id。返回 preview_id、keys、dims、templates、模型、地址与分片策略。source_characters 为所选原文的 Unicode 码点总数，不估算 Token 或费用 |
-| POST S/runs、GET R、GET R/events | 提交已确认的 preview_id，复核授权与版本，返回 202、task_id、run_id。GET R 的 chapters 按原分析版本和章序给出已选章的 chapter_key、ordinal、title，不附全文。状态和事件包含已选、完成、失败与缺口，支持断线续接 |
+| POST S/runs、GET R、GET R/events | 提交已确认的 preview_id，复核资料、连接、授权和模型执行版本。版本失配返回 409 invalid_preview，不创建任务或分析记录。成功返回 202、task_id、run_id。GET R 的 chapters 按原分析版本和章序给出已选章的 chapter_key、ordinal、title，不附全文。状态和事件包含已选、完成、失败与缺口，支持断线续接 |
 | POST R/pause、R/resume、R/cancel、R/retry、R/actions | 专用入口传 expected_generation，通用 actions 另传 action。手动重试复用已完成分片，只继续未完成部分。不明调用禁止直接重发，改变范围需新预览 |
 | GET R/progress | 当前任务的已完成分片只读分页，limit 为 1～100。返回 generation、items、next_cursor。引用未命中返回 unsupported，位置为空，阶段结果不生成正式证据 ID |
 | GET R/report、GET R/evidence/{evidence_id}、POST R/exports | 报告及 Markdown 导出可指定查询参数 generation，默认最新。返回 coverage、completed_parts、partial、gaps、statistics、findings。缺原件可读历史报告，原文对读不可用。无对应报告返回 404，导出需幂等键 |
@@ -391,10 +416,12 @@ GET R/report 的每条结论含等长的 evidence_ids 与 evidence_chapters，�
 | POST /me/recovery-code/rotate | 注册完成或重新验证后签发新码，仅显示一次，旧码作废。重置成功同时撤销旧会话 |
 | POST B/chapter-operations/{id}/undo-preview、POST B/chapter-operations/{id}/undo | 拆合、批改、追加和替换统一返回 operation_id。撤销只处理本次影响范围。基准不符时返回 409 与需比较的章 ID |
 | PUT B/release-queue | 传明确顺序、保留空位和队列版本。重排须带 If-Match，冲突重新读取。预览返回前章已发版本末尾和本章定稿，复制内容单列纯正文 |
-| POST B/questions/preview、POST B/questions/{id}/notes | 预览绑定截止章、角色、章序和来源清单。提交问题携带预览标识。另存笔记需主动选择，不能写入故事事实 |
+| POST B/questions/preview、POST B/questions/{id}/notes | 预览绑定提问内容、截止章、角色、章序和来源清单。选用模型时验证归属和授权，preview_id 同时绑定执行配置、连接版本和授权。target 返回 endpoint、model_name 和 settings。本地检索的 target 为 null，无需外发授权。另存笔记需主动选择，不能写入故事事实 |
 | GET/POST /study-templates、PATCH /study-templates/{id} | 模板变更生成新版本。旧版本保留供历史报告回看 |
 | POST /style-proposals/{id}/decisions | 传偏好版本、适用作品、场景与同意或拒绝。拒绝或审批前不可用于写作，授权只包含摘编方法 |
 | GET /me/exports/{id}、GET /me/restores/{id} | 按账号读取处理进度、结果与失效时间，下载前复核权限。恢复冲突按清单逐项处理，幂等提交 |
+
+Web 确认提问携带原 preview_id 和幂等键。服务端在确认和入队时复核，空串或预览不符返回 409 stale_question，未授权返回 403，目标不属于本人返回 404。拒绝时不写任务、问答范围或派发事件。已成功的同键同参重试只读回执。兼容未带预览标识的直接请求，仍校验本次读取到入队之间的版本。定稿后自动提取若在入队前发生模型换版，定稿保留，extraction_task_id 为空，extraction_error 为 target_changed。
 
 批量预览记录目录版本、各目标草稿版本、原选区与锁定状态。确认时按作者与分支重验全部基准，任一变化都中止整批。离线重放先查询本机章 ID 映射，已创建时返回原章。尚未创建且目标失效才要求重新选卷，用新操作键及原本机章 ID 重新提交。
 

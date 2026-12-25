@@ -187,7 +187,15 @@ def projections(schemas):
         columns(m.AuditEvent, "actor_id action target_id outcome request_id occurred_at"),
         pages="accounts.audit_log",
     )
-    profile = record(columns(m.ModelProfile, "model_name input_price output_price currency"))
+    profile = expose(
+        "connections.edit_profile",
+        "ModelProfileInfo",
+        columns(
+            m.ModelProfile,
+            "model_name input_price output_price currency",
+            settings=ref("ModelSettings"),
+        ),
+    )
     expose(
         "",
         "ConnectionInfo",
@@ -398,7 +406,14 @@ def projections(schemas):
     expose(
         "memory.question_preview",
         "QuestionPlan",
-        {"order_version": INT, "sources": array(ID), "preview_id": TEXT},
+        {
+            "order_version": INT,
+            "sources": array(ID),
+            "preview_id": TEXT,
+            "target": nullable(
+                record({"endpoint": TEXT, "model_name": TEXT, "settings": ref("ModelSettings")})
+            ),
+        },
     )
     evidence = record(
         columns(m.AnswerEvidence, "chapter_id revision_id paragraph_id range_start range_end quote")

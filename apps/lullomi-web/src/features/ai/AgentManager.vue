@@ -24,7 +24,7 @@ import {
 import AgentTemplates from './AgentTemplates.vue'
 import AgentActivity from './AgentActivity.vue'
 import Modal from '../../shared/Modal.vue'
-import { api, list, useAction, taskLabels, message, Problem, type S } from '../../shared/http'
+import { modelTitle, api, list, useAction, taskLabels, message, Problem, type S } from '../../shared/http'
 import {
   allSources,
   allTools,
@@ -288,7 +288,7 @@ function describe(r: Version) {
     模型: !d.model_profile_id
       ? '沿用任务模型'
       : c
-        ? c.name + ' · ' + c.profiles.find((p) => p.id === d.model_profile_id)?.model_name
+        ? c.name + ' · ' + modelTitle(c.profiles.find((p) => p.id === d.model_profile_id)!)
         : '模型已失效',
     技能:
       d.skill_ids
@@ -566,7 +566,7 @@ function save() {
               </option>
               <optgroup v-for="c in connections" :key="c.id" :label="c.name">
                 <option v-for="p in c.profiles" :key="p.id" :value="p.id">
-                  {{ p.model_name }}
+                  {{ modelTitle(p) }}
                 </option>
               </optgroup>
             </select></label

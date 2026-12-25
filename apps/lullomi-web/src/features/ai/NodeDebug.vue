@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Play, ShieldCheck } from '@lucide/vue'
-import { api, branch, useAction, taskLabels, type S, type Book } from '../../shared/http'
+import { modelTitle, api, branch, useAction, taskLabels, type S, type Book } from '../../shared/http'
 import { useTask } from '../story/useTask'
 import { nodesOf, type Recipe, type ExchangeNode } from './packages'
 import { labels, modelNodes } from './workflow'
@@ -176,7 +176,7 @@ function test() {
               >测试模型<select required v-model="model" :disabled="running">
                 <option disabled value="">选择模型</option>
                 <optgroup v-for="c in connections" :key="c.id" :label="c.name">
-                  <option v-for="m in c.profiles" :key="m.id" :value="m.id">{{ m.model_name }}</option>
+                  <option v-for="m in c.profiles" :key="m.id" :value="m.id">{{ modelTitle(m) }}</option>
                 </optgroup>
               </select></label
             >

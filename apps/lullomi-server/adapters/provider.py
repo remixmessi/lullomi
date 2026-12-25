@@ -4,7 +4,7 @@ import ipaddress
 import json
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
@@ -13,9 +13,11 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 
-from common.db import Problem, require
+from common.db import Problem, encode, require
+from common.model_settings import model_settings, runtime_version
 
 from .live import model_stream
+from .model_options import apply_options, native_tools
 
 
 class ModelOutcomeUnknown(OSError):
@@ -101,6 +103,8 @@ def address(endpoint, protocol="openai_compatible", resolve=True):
 class ChatRequest:
     messages: list[dict]
     tools: list[dict]
+    # 仅本次工具循环共享，不放进可恢复历史、日志或其他协议的消息。
+    thinking: dict[tuple, list[dict]] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -178,7 +182,7 @@ def _responses_messages(messages: list[dict]) -> list[dict]:
     return result
 
 
-def _anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
+def _anthropic_messages(messages: list[dict], thinking: dict) -> tuple[str, list[dict]]:
     systems = []
     result = []
     for message in messages:
@@ -199,7 +203,7 @@ def _anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
                 }
             )
         elif role == "assistant" and message.get("tool_calls"):
-            blocks = []
+            blocks = list(thinking.get(message["tool_calls"][0].get("id"), []))
             if message.get("content"):
                 blocks.append({"type": "text", "text": message["content"]})
             for call in message["tool_calls"]:
@@ -438,7 +442,69 @@ def _pi_messages(messages: list[dict], tools: list[dict]) -> list[dict]:
     return result
 
 
+def _thinking_block(block: dict) -> dict:
+    if block["type"] == "redacted_thinking":
+        data = block.get("data")
+        require(isinstance(data, str) and 0 < len(data) <= 262144, 502, "invalid_response")
+        return {"type": "redacted_thinking", "data": data}
+    result = {"type": "thinking"}
+    for key in ("thinking", "signature"):
+        value = block.get(key, "")
+        if key == "signature" and value is None:
+            value = ""
+        require(isinstance(value, str) and len(value) <= 262144, 502, "invalid_response")
+        result[key] = value
+    return result
+
+
+def _replay_blocks(profile, prompt):
+    if not isinstance(prompt, ChatRequest) or not prompt.thinking:
+        return {}
+    calls = {
+        message["tool_calls"][0].get("id")
+        for message in prompt.messages
+        if message.get("role") == "assistant" and message.get("tool_calls")
+    }
+    return {
+        call: blocks
+        for (pk, version, call), blocks in prompt.thinking.items()
+        if pk == profile.id and version == runtime_version(profile) and call in calls
+    }
+
+
+def context_size(protocol: str, profile, prompt: str | ChatRequest) -> int:
+    # 沿用本地字符估算。仅计算此次目标实际携带的工具和思考回放。
+    tools = native_tools(protocol, model_settings(profile))
+    if isinstance(prompt, str):
+        return len(prompt) + (len(encode(tools)) if tools else 0)
+    payload = {"messages": prompt.messages, "tools": prompt.tools + tools}
+    if protocol == "anthropic_messages" and (blocks := _replay_blocks(profile, prompt)):
+        payload["thinking"] = blocks
+    return len(encode(payload))
+
+
+def check_window(protocol: str, profile, prompt: str | ChatRequest, task_limit=None) -> None:
+    limit = model_settings(profile).input_limit
+    if limit is None and task_limit is None:
+        return
+    size = context_size(protocol, profile, prompt)
+    require(task_limit is None or size <= task_limit, 422, "required_context_too_long")
+    require(
+        limit is None or size <= limit,
+        422,
+        "required_context_too_long",
+        "输入与预留输出超过模型上下文窗口",
+    )
+
+
 def _request(protocol: str, profile, prompt: str | ChatRequest) -> tuple[dict, str | None]:
+    check_window(protocol, profile, prompt)
+    body, suffix = _base_request(protocol, profile, prompt)
+    apply_options(protocol, model_settings(profile), body)
+    return body, suffix
+
+
+def _base_request(protocol: str, profile, prompt: str | ChatRequest) -> tuple[dict, str | None]:
     messages, tools = _messages(prompt)
     if protocol in ("openai_compatible", "opencode_go"):
         body = {"model": profile.model_name, "stream": True, "messages": messages}
@@ -456,7 +522,7 @@ def _request(protocol: str, profile, prompt: str | ChatRequest) -> tuple[dict, s
             body["tools"] = _tool_definitions(protocol, tools)
         return body, None
     if protocol == "anthropic_messages":
-        system, converted = _anthropic_messages(messages)
+        system, converted = _anthropic_messages(messages, _replay_blocks(profile, prompt))
         body = {
             "model": profile.model_name,
             "max_tokens": 4096,
@@ -605,17 +671,26 @@ def _interaction_tool_call(step: dict, index: int) -> dict:
     }
 
 
+def _check_response_index(pending: dict, index: int) -> None:
+    # output_index 还包含推理、联网等输出，只有本地函数占用调用名额。
+    require(
+        type(index) is int and index >= 0 and (index in pending or len(pending) < 4),
+        502,
+        "invalid_tool_call",
+    )
+
+
 def _record_response_item(pending: dict, item: dict, index: int) -> None:
     call = _response_call(item, index)
     if call is None:
         return
-    require(type(index) is int and 0 <= index < 4, 502, "invalid_tool_call")
+    _check_response_index(pending, index)
     pending[index] = call
 
 
 def _response_delta_call(pending: dict, event: dict) -> dict:
     index = event.get("output_index", 0)
-    require(type(index) is int and 0 <= index < 4, 502, "invalid_tool_call")
+    _check_response_index(pending, index)
     call = pending.setdefault(
         index,
         {
@@ -640,6 +715,7 @@ def _response_done_call(pending: dict, event: dict) -> None:
 
 def _finish_tool_batch(interactive: bool, calls: list[dict], usage: dict) -> tuple[ToolBatch, dict]:
     require(interactive, 502, "unexpected_tool_call")
+    require(len(calls) <= 4, 502, "invalid_tool_call")
     return ToolBatch(calls), usage
 
 
@@ -694,6 +770,37 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
     done = False
     pending = {}
     pending_anthropic = {}
+    server_tools = set()
+    thinking = {}
+
+    def start_thinking(index, block):
+        require(
+            type(index) is int
+            and index >= 0
+            and index not in thinking
+            and index not in server_tools
+            and index not in pending_anthropic
+            and len(thinking) < 16,
+            502,
+            "invalid_response",
+        )
+        thinking[index] = _thinking_block(block)
+
+    def remember_thinking(calls):
+        if not interactive or not calls or not thinking:
+            return
+        allow = model_settings(profile).allow_empty_thinking_signature
+        blocks = [
+            block
+            for _, block in sorted(thinking.items())
+            if block["type"] == "redacted_thinking"
+            or block["signature"]
+            or (allow and block["thinking"])
+        ]
+        call_id = calls[0].get("id")
+        if blocks and isinstance(call_id, str) and call_id:
+            prompt.thinking[profile.id, runtime_version(profile), call_id] = blocks
+
     pi_blocks = {}
     pi_pending = {}
     pi_calls = {}
@@ -766,6 +873,11 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                     for item in result.get("content", [])
                     if item.get("type") == "tool_use"
                 ]
+                if interactive and calls:
+                    for i, item in enumerate(result.get("content", [])):
+                        if item.get("type") in ("thinking", "redacted_thinking"):
+                            start_thinking(i, item)
+                    remember_thinking(calls)
             elif protocol == "pi_messages":
                 finish = result.get("reason")
                 out = "".join(
@@ -919,27 +1031,66 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                     finish = (event.get("delta") or {}).get("stop_reason") or finish
                 elif kind == "content_block_start":
                     block = event.get("content_block") or {}
-                    if block.get("type") == "tool_use":
+                    if interactive and block.get("type") in ("thinking", "redacted_thinking"):
+                        start_thinking(event.get("index"), block)
+                    elif block.get("type") in ("tool_use", "server_tool_use"):
                         index = event.get("index")
-                        require(type(index) is int and 0 <= index < 4, 502, "invalid_tool_call")
+                        require(
+                            type(index) is int
+                            and index >= 0
+                            and index not in thinking
+                            and index not in server_tools
+                            and index not in pending_anthropic,
+                            502,
+                            "invalid_tool_call",
+                        )
+                        if block["type"] == "server_tool_use":
+                            server_tools.add(index)
+                            continue
+                        require(len(pending_anthropic) < 4, 502, "invalid_tool_call")
                         pending_anthropic[index] = {
                             "id": block.get("id", ""),
                             "type": "function",
                             "function": {"name": block.get("name", ""), "arguments": ""},
                         }
+                elif kind == "content_block_stop":
+                    index = event.get("index")
+                    require(type(index) is int and index >= 0, 502, "invalid_response")
+                    server_tools.discard(index)
                 elif kind == "content_block_delta":
                     index = event.get("index")
                     block_delta = event.get("delta") or {}
-                    if block_delta.get("type") == "text_delta":
+                    if interactive and block_delta.get("type") in (
+                        "thinking_delta",
+                        "signature_delta",
+                    ):
+                        key = block_delta["type"].removesuffix("_delta")
+                        piece = block_delta.get(key, "")
+                        require(
+                            type(index) is int
+                            and index in thinking
+                            and thinking[index]["type"] == "thinking"
+                            and isinstance(piece, str)
+                            and len(thinking[index][key]) + len(piece) <= 262144,
+                            502,
+                            "invalid_response",
+                        )
+                        thinking[index][key] += piece
+                    elif block_delta.get("type") == "text_delta":
                         piece = block_delta.get("text", "")
                         parts.append(piece)
                         if emit_piece:
                             delta(piece)
                     elif block_delta.get("type") == "input_json_delta":
+                        piece = block_delta.get("partial_json")
+                        require(
+                            type(index) is int and isinstance(piece, str), 502, "invalid_tool_call"
+                        )
+                        if index in server_tools:
+                            # 托管搜索由服务商执行，不拼接或回放为本地调用。
+                            continue
                         require(index in pending_anthropic, 502, "invalid_tool_call")
-                        arguments = pending_anthropic[index]["function"][
-                            "arguments"
-                        ] + block_delta.get("partial_json", "")
+                        arguments = pending_anthropic[index]["function"]["arguments"] + piece
                         require(len(arguments) <= 2048, 502, "invalid_tool_call")
                         pending_anthropic[index]["function"]["arguments"] = arguments
                 elif kind == "message_stop":
@@ -1174,6 +1325,7 @@ def _complete(conn, profile, prompt, delta, session_id, usage):
                 if not call["function"]["arguments"]:
                     call["function"]["arguments"] = "{}"
                 calls.append(call)
+            remember_thinking(calls)
             return _finish_tool_batch(interactive, calls, usage)
     elif protocol in ("google_generative_ai", "google_vertex"):
         if not done:

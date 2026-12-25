@@ -81,7 +81,7 @@ function save() {
       <label
         >默认模型<select v-model="model">
           <option value="">未设置</option>
-          <option v-for="p in models" :key="p.id" :value="p.id">{{ p.title }}</option>
+          <option v-for="p in models" :key="p.id" :value="p.id">{{ p.title }}{{ p.availableForSubagents ? ' · 可调度' : '' }}</option>
         </select></label
       ><small>切换预设将重置个人逐项设置。已为作品单独设置的选项保持不变。</small></template
     >

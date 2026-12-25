@@ -25,7 +25,7 @@ import {
   RotateCcw,
   Trash2,
 } from '@lucide/vue'
-import { api, message, Problem, taskLabels, useAction, type Book, type S } from '../../shared/http'
+import { modelTitle, api, message, Problem, taskLabels, useAction, type Book, type S } from '../../shared/http'
 import { follow } from '../../shared/events'
 import DiscussionSessions from './DiscussionSessions.vue'
 import DiscussionChoices from './DiscussionChoices.vue'
@@ -147,8 +147,13 @@ const closed = computed(
 )
 const partial = ref(''),
   lookup = ref(false),
-  compact = ref(false),
-  budget = ref(64000)
+  compact = ref(false)
+const modelSettings = computed(() => target.value?.profile.settings)
+const thinkingLevel = computed(() => {
+  const level = modelSettings.value?.default_thinking_level
+  return level && level !== 'omit' ? level : '不指定'
+})
+const refreshRequired = ref(false)
 const selected = ref<{ index: number; version: number }>()
 const redirecting = ref(false)
 const memo = ref<string>(),
@@ -191,7 +196,7 @@ const reasons: Record<string, string> = {
   waiting_for_worker: '正在等待后台接单',
   worker_limit: '站点执行位已满，空出后自动开始',
   author_worker_limit: '你有两项任务正在运行，空出后自动开始',
-  model_error: '模型拒绝请求。请核对模型、上下文预算或关闭检索后重试。',
+  model_error: '模型拒绝请求。请核对模型配置或关闭检索后重试。',
   ValidationError: '回复格式不完整，未改动草案。',
   invalid_response: '回复格式无效，未改动草案。',
   empty_response: '模型没有返回正文。',
@@ -282,7 +287,6 @@ async function load(taskId: string) {
       const first = !cursor
       const followEnd = !behind.value
       if (first) {
-        budget.value = row.context?.limit ?? 64000
         lookup.value = row.lookup
         if (connections.value.some((t) => t.profile.id === row.model_profile_id))
           model.value = row.model_profile_id
@@ -375,7 +379,6 @@ async function open(taskId: string) {
   else {
     failure.value = ''
     lookup.value = false
-    budget.value = 64000
   }
 }
 function switchConversation(taskId: string) {
@@ -496,7 +499,7 @@ const choiceScope = computed(() => {
     '发送所选回答、本段问答或纪要及草案至 ' +
     t.connection.name +
     ' · ' +
-    t.profile.model_name +
+    modelTitle(t.profile) +
     tools +
     '。不发送输入框内容。'
   )
@@ -611,7 +614,6 @@ function input(choice?: string): S['ConversationInput'] | undefined {
     draft: draft.value,
     locked: locked.value,
     tools: lookup.value,
-    context_chars: budget.value,
     mode: forkOrigin.value && id.value ? 'fork' : redirecting.value ? 'steer' : 'continue',
     compact: compact.value,
     summary: choice ? undefined : memo.value,
@@ -620,10 +622,11 @@ function input(choice?: string): S['ConversationInput'] | undefined {
   }
 }
 let previewVersion = 0
-watch([preview, target, issue, outbound, budget, lookup, compact, memo], updatePreview)
+watch([preview, target, issue, outbound, lookup, compact, memo], updatePreview)
 async function updatePreview() {
   const token = ++previewVersion
   context.value = undefined
+  refreshRequired.value = false
   const data = input()
   if (!preview.value || !data || issue.value) return
   error.value = ''
@@ -631,7 +634,9 @@ async function updatePreview() {
     const result = await api<S['DiscussionContext']>(path + '/context/preview', 'POST', data)
     if (token === previewVersion) context.value = result
   } catch (e) {
-    if (token === previewVersion) error.value = message(e)
+    if (token !== previewVersion) return
+    refreshRequired.value = e instanceof Problem && ['target_changed', 'authorization_required', 'not_found'].includes(e.code)
+    error.value = message(e)
   }
 }
 function editMemo(summary: string) {
@@ -1066,7 +1071,7 @@ function create() {
               @click="panel = 'settings'"
             >
               <Settings2 /><span class="cut">{{
-                target ? target.connection.name + ' · ' + target.profile.model_name : '设置模型'
+                target ? target.connection.name + ' · ' + modelTitle(target.profile) : '设置模型'
               }}</span>
             </button>
             <small v-if="!issue && !pending" class="range">{{
@@ -1159,7 +1164,7 @@ function create() {
         :disabled="busy || loading"
       >
         <option v-for="t in connections" :key="t.profile.id" :value="t.profile.id">
-          {{ t.connection.name }} · {{ t.profile.model_name }}
+          {{ t.connection.name }} · {{ modelTitle(t.profile) }}
         </option>
       </select>
       <small v-if="target">{{ target.connection.endpoint }}</small>
@@ -1180,13 +1185,19 @@ function create() {
           <summary>查看已压缩的 {{ detail.context.covered }} 轮纪要</summary>
           <p class="prose">{{ detail.context.summary }}</p>
         </details>
-        <label class="row wrap between"
-          >输入预算<select v-model.number="budget" :disabled="blocked" aria-label="输入预算">
-            <option v-for="n in [4096, 8000, 16000, 32000, 64000, 120000]" :key="n" :value="n">
-              {{ n.toLocaleString() }} 字符
-            </option>
-          </select></label
-        >
+        <template v-if="modelSettings">
+          <dl class="model-limits">
+            <div><dt>上下文窗口</dt><dd>{{ modelSettings.context_window?.toLocaleString() ?? '未设置' }}</dd></div>
+            <div><dt>最大输出</dt><dd>{{ modelSettings.max_tokens?.toLocaleString() ?? '默认' }}</dd></div>
+            <div><dt>默认思考</dt><dd>{{ thinkingLevel }}</dd></div>
+          </dl>
+          <small v-if="!modelSettings.context_window">未设窗口时，按 64,000 字符整理对话。</small>
+          <small v-if="modelSettings.native_web_search || modelSettings.fast_mode" class="row wrap">
+            <span v-if="modelSettings.native_web_search">已开启原生联网搜索</span>
+            <span v-if="modelSettings.fast_mode">已开启 Fast 模式</span>
+          </small>
+          <RouterLink v-if="!issue" class="manage-model" to="/models" target="_blank" rel="noopener">在模型管理中修改</RouterLink>
+        </template>
         <label class="row"
           ><input
             v-model="lookup"
@@ -1195,7 +1206,7 @@ function create() {
           />允许检索本段问答和草案</label
         >
         <small>{{
-          lookup ? '最多三轮只读检索，可能增加模型费用。' : '超出预算时自动压缩早期问答。'
+          lookup ? '最多三轮只读检索，可能增加模型费用。' : '接近模型可用输入上限时自动压缩早期问答。'
         }}</small>
       </div>
       <RouterLink v-if="!accountAllowed" to="/account" target="_blank" rel="noopener"
@@ -1244,7 +1255,7 @@ function create() {
   <Modal v-if="preview" title="核对本轮发送内容" @close="closePreview">
     <div class="stack">
       <strong v-if="target"
-        >{{ target.connection.name }} · {{ target.profile.model_name }} ·
+        >{{ target.connection.name }} · {{ modelTitle(target.profile) }} ·
         {{ target.connection.endpoint }}</strong
       >
       <div v-if="issue" class="panel">
@@ -1264,7 +1275,7 @@ function create() {
           >确认后将停止当前生成，按下方完整问题重新调用模型。之前的调用可能仍会计费。</strong
         >
         <p class="prose">{{ outbound }}</p>
-        <small v-if="context">本次输入 {{ context.after_chars }} / {{ context.limit }} 字符</small>
+        <small v-if="context">本次输入约 {{ context.after_chars.toLocaleString() }} / {{ context.limit.toLocaleString() }} 字符</small>
         <div v-if="context?.covered" class="panel stack">
           <strong>已压缩 {{ context.covered }} 轮 · 原输入 {{ context.before_chars }} 字符</strong>
           <template v-if="editingMemo">
@@ -1301,6 +1312,7 @@ function create() {
         原回复已结束，请关闭预览后按新一轮发送。
       </p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
+      <button v-if="refreshRequired" :disabled="loading" @click="reload">刷新模型</button>
       <button
         class="primary"
         :disabled="!canPreview || !!issue || !context || editingMemo"
@@ -1380,9 +1392,24 @@ function create() {
   padding-top: 14px;
   gap: 10px;
 }
-.context-panel select {
-  width: auto;
-  min-width: 0;
+.model-limits {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 0;
+}
+.model-limits dt {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.model-limits dd {
+  margin: 3px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.manage-model {
+  justify-self: start;
+  align-self: flex-start;
 }
 .context-panel input[type='checkbox'] {
   width: auto;

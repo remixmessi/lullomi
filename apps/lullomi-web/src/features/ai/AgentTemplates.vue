@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { api, useAction, type S } from '../../shared/http'
+import { modelTitle, api, useAction, type S } from '../../shared/http'
 import Modal from '../../shared/Modal.vue'
 import { roleIcon, rolePurpose } from './agentManagement'
 import { sources, type Source } from './permissions'
@@ -111,7 +111,7 @@ function install() {
                   <option :value="undefined">沿用任务模型</option>
                   <optgroup v-for="c in connections" :key="c.id" :label="c.name">
                     <option v-for="p in c.profiles" :key="p.id" :value="p.id">
-                      {{ p.model_name }}
+                      {{ modelTitle(p) }}
                     </option>
                   </optgroup>
                 </select></label

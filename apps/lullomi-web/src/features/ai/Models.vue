@@ -5,6 +5,8 @@ import Exchange from './Exchange.vue'
 import Canvas from './Canvas.vue'
 import Styles from './Styles.vue'
 import ConnectionDetail from './ConnectionDetail.vue'
+import ModelOptions from './ModelOptions.vue'
+import { changed, newSettings, settingsError } from './modelSettings'
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { Feather, Blocks, Bot, Sparkles, Workflow, Plus, ShieldCheck, Search } from '@lucide/vue'
 import { api, list, useAction, type S } from '../../shared/http'
@@ -94,7 +96,10 @@ function chooseConnection(id: string) {
 const loaded = ref(false),changing=ref(false),query=ref('')
 const modelBusy=ref(false),discoveredModels=ref<{id:string;name:string}[]>([]),modelNotice=ref('')
 const pricing=ref(false),inputPrice=ref(''),outputPrice=ref(''),currency=ref('')
-const filtered=computed(()=>connections.value.filter(c=>[c.name,c.endpoint,...c.profiles.map(p=>p.model_name)].some(v=>v.toLowerCase().includes(query.value.toLowerCase()))))
+const settings = ref(newSettings())
+const filtered = computed(() => connections.value.filter(c =>
+  [c.name, c.endpoint, ...c.profiles.flatMap(p => [p.model_name, p.settings.alias])]
+    .some(v => v.toLowerCase().includes(query.value.toLowerCase()))))
 function resetModelDiscovery(clearName = true) {
   discoveryGeneration++
   modelBusy.value = false
@@ -132,7 +137,7 @@ function selectSection(key: string) {
 function allowConnectionChange() {
   if (connectionView.value) return connectionView.value.allowLeave()
   const dirty = name.value || endpoint.value || secret.value || model.value ||
-    protocol.value !== 'openai_compatible' || inputPrice.value || outputPrice.value || currency.value
+    protocol.value !== 'openai_compatible' || changed(settings.value) || inputPrice.value || outputPrice.value || currency.value
   return !dirty || confirm('模型连接有未保存的修改，确定离开吗？')
 }
 function allowFormLeave() {
@@ -156,6 +161,7 @@ watch(tab, () => {
   if (tab.value === 'connections') picked.value = connections.value[0]?.id ?? ''
 })
 function clear() {
+  settings.value = newSettings()
   pricing.value = false
   resetModelDiscovery()
   inputPrice.value = outputPrice.value = currency.value = ''
@@ -177,11 +183,13 @@ onMounted(() =>
   }),
 )
 function save() {
+  if (settingsError(settings.value, protocol.value)) return
   run(async () => {
     if (tab.value === 'connections') {
       const created = await api<S['ConnectionCreated']>('/connections', 'POST', {
         name: name.value,
         model_name: model.value,
+        settings: settings.value,
         endpoint: endpoint.value,
         secret: secret.value,
         protocol: protocol.value,
@@ -272,7 +280,7 @@ function save() {
                   <Blocks />
                   <div>
                     {{ c.name }}
-                    <p>{{ c.profiles.map((p) => p.model_name).join('、') || '尚未添加模型' }}</p>
+                    <p>{{ c.profiles.map((p) => p.settings.alias || p.model_name).join('、') || '尚未添加模型' }}</p>
                   </div>
                 </button>
                 <p v-if="!connections.length">还没有模型连接。</p><p v-else-if="!filtered.length">没有匹配的连接。</p></template
@@ -309,7 +317,7 @@ function save() {
                   <p>协议决定请求路径、认证头和流式事件格式。内网地址须由部署者核准。</p>
                   <div class="panel stack">
                     <h3>选择模型</h3>
-                    <p>先读取服务商模型目录，再选择要添加的模型。没有目录接口时可以手动填写模型名称。</p>
+                    <p>从服务商目录选择模型，或手动填写自定义模型 ID。</p>
                     <div class="row wrap">
                       <button type="button" class="outline" :disabled="busy || modelBusy || !endpoint || !secret" @click="fetchConnectionModels">
                         {{ modelBusy ? '正在读取…' : '拉取模型列表' }}
@@ -321,6 +329,7 @@ function save() {
                     </div>
                     <label>模型名称<input v-model.trim="model" required maxlength="200" placeholder="选择目录模型或手动填写" /></label>
                     <p role="status" v-if="modelNotice">{{ modelNotice }}</p>
+                    <ModelOptions v-model="settings" :protocol="protocol" />
                     <div class="row wrap between"><h3>费用统计</h3><button type="button" :aria-expanded="pricing" @click="pricing=!pricing"><Plus v-if="!pricing"/>{{pricing?'不填单价':'选填单价'}}</button></div>
                     <div v-if="pricing" class="stack">
                       <small>每百万 Token 计价，支持 10 位小数。</small>
@@ -335,7 +344,7 @@ function save() {
                     <ShieldCheck />保存即授权此连接使用该地址，书稿外发按作品单独确认。
                   </div></template
                 >
-                <button class="primary right" :disabled="busy">
+                <button class="primary right" :disabled="busy || !!settingsError(settings, protocol)">
                   保存连接
                 </button>
               <p class="error" role="alert" v-if="error">{{ error }}</p>

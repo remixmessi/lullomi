@@ -21,12 +21,14 @@ from common.db import (
     replay,
     require,
 )
+from common.model_settings import ModelSettings, model_settings, runtime_version
 from common.web import Input, api
 
 from . import models as m
 
 
 class Connection(Input):
+    settings: ModelSettings | None = None
     name: str = Field(min_length=1, max_length=100)
     endpoint: str = Field(max_length=1024)
     model_name: str = Field(min_length=1, max_length=200)
@@ -49,8 +51,44 @@ class Connection(Input):
 def profile(uid, pk):
     p = one(m.ModelProfile, owner_id=uid, pk=pk)
     c = one(m.ModelConnection, owner_id=uid, id=p.connection_id)
+    return _authorized_profile(c, p)
+
+
+def _authorized_profile(c, p):
     require(c.authorized_version == c.endpoint_version, 403, "authorization_required")
     return c, p
+
+
+def locked_profiles(
+    uid: UUID, ids: set[str | UUID]
+) -> list[tuple[m.ModelConnection, m.ModelProfile]]:
+    # 入队已持作者锁。与配置编辑、协议切换保持连接在前、模型在后的锁序。
+    profiles = active(m.ModelProfile, owner_id=uid, id__in=ids)
+    connections = active(m.ModelConnection, owner_id=uid, id__in=profiles.values("connection_id"))
+    parents = {c.id: c for c in connections.order_by("id").select_for_update(no_key=True)}
+    # 等待编辑提交后再读模型，避免使用等待前的配置。锁一直持有到入队事务提交。
+    rows = list(profiles.order_by("id").select_for_update(no_key=True))
+    require(len(rows) == len(ids), 404, "not_found", "未找到可访问的模型")
+    return [_authorized_profile(ensure(parents.get(p.connection_id)), p) for p in rows]
+
+
+def profile_info(p):
+    return fields(p, "model_name input_price output_price currency") | {
+        "settings": model_settings(p).model_dump()
+    }
+
+
+def create_profile(c, data):
+    return add(
+        m.ModelProfile,
+        owner_id=c.owner_id,
+        connection_id=c.id,
+        model_name=data.model_name,
+        input_price=data.input_price,
+        output_price=data.output_price,
+        currency=data.currency,
+        **(data.settings or ModelSettings()).storage(c.protocol),
+    )
 
 
 def permission(uid, project_id=None):
@@ -84,17 +122,7 @@ def create_connection(request, data: Connection):
             secret_ref=secret,
             authorized_version=1,
         )
-        p = add(
-            m.ModelProfile,
-            owner_id=uid,
-            connection_id=c.id,
-            model_name=data.model_name,
-            abilities=["chat"],
-            params={},
-            input_price=data.input_price,
-            output_price=data.output_price,
-            currency=data.currency,
-        )
+        p = create_profile(c, data)
         return Status(
             201,
             {
@@ -114,8 +142,10 @@ def connections(request):
             | {
                 "secret_configured": bool(c.secret_ref),
                 "profiles": [
-                    fields(p, "model_name input_price output_price currency")
-                    for p in active(m.ModelProfile, owner_id=uid, connection_id=c.id)
+                    profile_info(p)
+                    for p in active(m.ModelProfile, owner_id=uid, connection_id=c.id).order_by(
+                        "created_at", "id"
+                    )
                 ],
             }
             for c in active(m.ModelConnection, owner_id=uid)
@@ -153,6 +183,7 @@ def connection_models_preview(request, data: ModelListInput):
 
 
 class AddProfile(Input):
+    settings: ModelSettings | None = None
     model_name: str = Field(min_length=1, max_length=200)
     input_price: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=10)
     output_price: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=10)
@@ -175,20 +206,47 @@ def add_profile(request, connection_id: UUID, data: AddProfile):
             ).first()
             if existing:
                 return {"id": existing.id, "model_profile_id": existing.id, "existing": True}
-            p = add(
-                m.ModelProfile,
-                owner_id=uid,
-                connection_id=c.id,
-                model_name=data.model_name,
-                abilities=["chat"],
-                params={},
-                input_price=data.input_price,
-                output_price=data.output_price,
-                currency=data.currency,
-            )
+            p = create_profile(c, data)
             return {"id": p.id, "model_profile_id": p.id, "existing": False}
 
-        return Status(201, replay(request, data.model_dump(), create))
+        payload = data.model_dump(exclude={"settings"} if data.settings is None else set())
+        return Status(201, replay(request, payload, create))
+
+
+class EditProfile(Input):
+    lock_version: int = Field(gt=0, strict=True)
+    settings: ModelSettings
+
+
+@api.patch("/connections/{connection_id}/profiles/{profile_id}")
+def edit_profile(request, connection_id: UUID, profile_id: UUID, data: EditProfile):
+    uid = request.user.id
+    with actor(uid):
+        c = ensure(
+            active(m.ModelConnection, owner_id=uid, id=connection_id).select_for_update().first()
+        )
+        require(c.authorized_version == c.endpoint_version, 403, "authorization_required")
+        p = one(m.ModelProfile, owner_id=uid, connection_id=c.id, id=profile_id)
+
+        def update():
+            require(
+                data.lock_version == p.lock_version,
+                409,
+                "version_conflict",
+                "模型配置已更新，请刷新后再试",
+            )
+            before = model_settings(p)
+            if before != data.settings:
+                values = data.settings.storage(c.protocol, p)
+                renamed = before.model_copy(update={"alias": data.settings.alias}) == data.settings
+                if renamed:
+                    values["params"]["_runtime_version"] = runtime_version(p)
+                change(p, **values)
+                if c.tested_at and not renamed:
+                    change(c, tested_at=None)
+            return profile_info(p)
+
+        return replay(request, data.model_dump(), update)
 
 
 @api.delete("/connections/{connection_id}")
@@ -267,15 +325,22 @@ def _probe(conn, profile):
 
 
 @api.post("/connections/{connection_id}/test")
-def test_connection(request, connection_id: UUID):
+def test_connection(request, connection_id: UUID, profile_id: UUID | None = None):
     uid = request.user.id
     permission(uid)
-    c, p = profile(uid, one(m.ModelProfile, owner_id=uid, connection_id=connection_id).id)
+    target = one(
+        m.ModelProfile,
+        owner_id=uid,
+        connection_id=connection_id,
+        **({"id": profile_id} if profile_id else {}),
+    )
+    c, p = profile(uid, target.id)
+    provider.check_window(c.protocol, p, "请回复 OK")
     provider.address(c.endpoint, c.protocol)
     # 连接测试独立于作品。先提交一次性回执，再进行网络请求。未拿到结果时禁止自动重发。
     pending = {"status": "uncertain", "model_profile_id": str(p.id), **metering(p, {})}
     with actor(uid):
-        receipt = replay(request, [c.endpoint_version, p.id, p.lock_version], lambda: pending)
+        receipt = replay(request, [c.endpoint_version, p.id, runtime_version(p)], lambda: pending)
         if receipt is pending:
             row = one(
                 m.IdempotencyRecord,
@@ -286,8 +351,12 @@ def test_connection(request, connection_id: UUID):
     if receipt is pending:
         try:
             permission(uid)
+            current, selected = profile(uid, p.id)
             require(
-                profile(uid, p.id)[0].endpoint_version == c.endpoint_version, 409, "target_changed"
+                current.endpoint_version == c.endpoint_version
+                and runtime_version(selected) == runtime_version(p),
+                409,
+                "target_changed",
             )
             receipt |= _probe(c, p)
         except Problem as exc:
@@ -299,9 +368,19 @@ def test_connection(request, connection_id: UUID):
         with actor(uid):
             change(row, result_ref=encode(receipt))
             if receipt["status"] == "completed":
-                active(
-                    m.ModelConnection, id=c.id, owner_id=uid, endpoint_version=c.endpoint_version
-                ).update(tested_at=now())
+                current = (
+                    active(
+                        m.ModelConnection,
+                        id=c.id,
+                        owner_id=uid,
+                        endpoint_version=c.endpoint_version,
+                    )
+                    .select_for_update()
+                    .first()
+                )
+                selected = active(m.ModelProfile, owner_id=uid, connection_id=c.id, id=p.id).first()
+                if current and selected and runtime_version(selected) == runtime_version(p):
+                    change(current, tested_at=now())
     require(
         receipt["status"] == "completed",
         receipt.get("http", 502),
@@ -354,6 +433,7 @@ def replace_target(request, connection_id: UUID, data: UpdateTarget):
     with actor(request.user.id):
         c = one(m.ModelConnection, owner_id=request.user.id, id=connection_id)
         require(c.lock_version == data.lock_version, 409, "version_conflict")
+        previous = c.protocol
         protocol = data.protocol or c.protocol or "openai_compatible"
         provider.address(endpoint, protocol, resolve=False)
         secret = provider.vault().encrypt(data.secret.encode()).decode() if data.secret else None
@@ -366,6 +446,12 @@ def replace_target(request, connection_id: UUID, data: UpdateTarget):
             authorized_version=None,
             tested_at=None,
         )
+        if previous != protocol:
+            for p in active(m.ModelProfile, owner_id=request.user.id, connection_id=c.id):
+                before = model_settings(p)
+                after = before.for_protocol(protocol)
+                if before != after:
+                    change(p, **after.storage(protocol, p))
         return fields(c, "endpoint protocol endpoint_version authorized_version")
 
 

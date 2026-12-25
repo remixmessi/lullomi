@@ -378,9 +378,10 @@ def prepare(uid, pk, data):
 @api.post(S + "/preview")
 def preview(request, study_id: UUID, data: RunPreview):
     scope = prepare(request.user.id, study_id, data)
+    access = engine.authorization(request.user.id, None, scope)
     return scope | {
         "preview_id": signing.dumps(
-            [data.model_dump(mode="json"), digest(scope)], salt="study", compress=True
+            [data.model_dump(mode="json"), digest([scope, access])], salt="study", compress=True
         )
     }
 
@@ -394,13 +395,15 @@ def start(request, study_id: UUID, data: RunStart):
         body, expected = unpack(data.preview_id, "study")
         cfg = RunPreview.model_validate(body)
         params = prepare(uid, study_id, cfg)
-        require(expected == digest(params), 409, "invalid_preview")
+        access = engine.authorization(uid, None, params)
+        require(expected == digest([params, access]), 409, "invalid_preview")
         t = engine.submit(
             uid,
             params,
             "study",
             digest([request.path, request.headers["Idempotency-Key"]]),
             study=study_id,
+            expected_access=access,
         )
         base = {"owner_id": uid, "study_id": study_id, "version_id": params["version_id"]}
         r = add(

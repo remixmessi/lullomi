@@ -159,25 +159,17 @@ def create_task(request, project_id: UUID, branch_id: UUID, data: TaskIn | Analy
 
         def submit():
             require(h.draft_id == data.base_revision_id, 409, "stale_revision")
-            if data.kind == "review":
-                from .review import prepare
-
-                prepare(b, params, [h.chapter_id])
-            else:
-                require(not data.checks)
-                prepare_writing(b, h, params)
-                params["protection_basis"] = s.protection_basis(b, h, params["selection"])
-            require(
-                set(params["locked_paragraphs"]) <= {p["id"] for p in s.draft(h)["content_json"]}
-            )
+            prepare_chapter_task(b, h, params)
             from .resources import context
 
-            prepare_plan(b, h, params)
-            params["head_version"] = h.lock_version
             info = context(b, params)
             check_sources(params.get("plan", []), info)
-            actual = preview_hash(b, params, info)
-            require(data.context_hash is None or data.context_hash == actual, 409, "stale_context")
+            access = None
+            if data.context_hash is not None:
+                access = engine.authorization(uid, b.project_id, params)
+                require(
+                    data.context_hash == preview_hash(params, info, access), 409, "stale_context"
+                )
             params["context_hash"] = digest(info)
             kind = "write" if data.kind == "generate_chapter" else "review"
             return summary(
@@ -189,6 +181,7 @@ def create_task(request, project_id: UUID, branch_id: UUID, data: TaskIn | Analy
                     b,
                     chapter=h.chapter_id,
                     rev=h.draft_id,
+                    expected_access=access,
                 )
             )
 
@@ -540,17 +533,24 @@ def prepare_writing(b, h, refs):
         refs["feedback"], refs["feedback_depth"] = feedback_source(b, refs)
 
 
-def preview_hash(b, params: dict, info: dict) -> str:
-    if (
-        not params.get("plan")
-        and not params.get("selection")
-        and not params.get("protection_basis")
-        and not params.get("feedback_suggestion_id")
-    ):
-        return digest(info)
+def prepare_chapter_task(b, h, params):
+    if params["kind"] == "review":
+        from .review import prepare
+
+        prepare(b, params, [h.chapter_id])
+    else:
+        require(not params["checks"])
+        prepare_writing(b, h, params)
+        params["protection_basis"] = s.protection_basis(b, h, params["selection"])
+    require(set(params["locked_paragraphs"]) <= {p["id"] for p in s.draft(h)["content_json"]})
+    prepare_plan(b, h, params)
+    params["head_version"] = h.lock_version
+
+
+def preview_hash(params: dict, info: dict, access: str) -> str:
     # 不将会变化的运行进度写入预览哈希。任何模型目标或授权变化都要重新预览。
     frozen = {key: value for key, value in params.items() if key != "context_hash"}
-    return digest([info, frozen, engine.authorization(b.owner_id, b.project_id, params)])
+    return digest([info, frozen, access])
 
 
 @api.post(B + "/context/preview")
@@ -567,13 +567,7 @@ def context_preview(request, project_id: UUID, branch_id: UUID, data: TaskIn):
     require(
         data.kind == "generate_chapter" or (data.cursor is None and not data.feedback_suggestion_id)
     )
-    if data.kind == "generate_chapter":
-        require(not data.checks)
-        prepare_writing(b, h, refs)
-        refs["protection_basis"] = s.protection_basis(b, h, refs["selection"])
-    require(set(refs["locked_paragraphs"]) <= {p["id"] for p in s.draft(h)["content_json"]})
-    prepare_plan(b, h, refs)
-    refs["head_version"] = h.lock_version
+    prepare_chapter_task(b, h, refs)
     info, details = context(b, refs, preview=True)
     check_sources(refs.get("plan", []), info)
     nodes = preview_nodes(b.owner_id, refs)
@@ -589,7 +583,9 @@ def context_preview(request, project_id: UUID, branch_id: UUID, data: TaskIn):
         "model_name": model_name,
         "revision_id": h.draft_id,
         **details,
-        "context_hash": preview_hash(b, refs, info),
+        "context_hash": preview_hash(
+            refs, info, engine.authorization(b.owner_id, b.project_id, refs)
+        ),
         "nodes": nodes,
     }
 

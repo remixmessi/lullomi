@@ -176,3 +176,20 @@ def test_batch_decisions_requires_key():
     )
     headers = {p["name"]: p["required"] for p in op["parameters"] if p["in"] == "header"}
     assert headers["X-CSRFToken"] and headers.get("Idempotency-Key") is True
+
+
+def test_edit_profile_headers_are_scoped_to_model_route():
+    def required(path):
+        params = spec()["paths"]["/api/v1" + path]["patch"]["parameters"]
+        return {p["name"] for p in params if p["in"] == "header" and p["required"]}
+
+    assert required("/me") == {"X-CSRFToken"}
+    assert required("/connections/{connection_id}/profiles/{profile_id}") == {
+        "X-CSRFToken",
+        "Idempotency-Key",
+    }
+
+
+def test_conversation_budget_is_not_a_public_input():
+    fields = spec()["components"]["schemas"]["ConversationInput"]["properties"]
+    assert {"context_chars", "legacy_budget"}.isdisjoint(fields)

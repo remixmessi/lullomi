@@ -2,7 +2,7 @@
 import {ref,computed,nextTick,watch} from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import {ArrowLeft,Plus,Trash2,Unplug,Waypoints,Check,Move,Search,GitBranch,FilePenLine,BookOpen,UserRoundCheck,ScanText,NotebookPen,LibraryBig,Boxes} from '@lucide/vue'
-import {api,useAction,type S} from '../../shared/http'
+import { modelTitle,api,useAction,type S} from '../../shared/http'
 import {connect,disconnect,orderedGraph,initialFlow,writerCount,inputAncestors,modelNodes,labels,type Graph,type Step} from './workflow'
 const props=defineProps<{source?:S['WorkflowDetail'],flows:S['WorkflowDetail'][],agents:S['AgentVersionDetail'][],connections:S['ConnectionInfo'][]}>()
 const emit=defineEmits<{close:[],saved:[S['WorkflowDetail']]}>()
@@ -84,7 +84,7 @@ function save(check=false){run(async()=>{
 <label v-if="selected.when||upstream.some(n=>n.type==='condition')">执行条件<select v-model="selected.when"><option :value="undefined">始终执行</option><option v-for="n in upstream.filter(n=>n.type==='condition')" :key="n.id" :value="n.id">{{n.id}} 为真</option></select></label></template>
 <template v-if="allowedAsModel(selected)"><p class="error" v-if="selected.agent_version_id&&!agents.some(a=>a.id===selected?.agent_version_id)">原智能体不可用，请替换绑定。</p><label>绑定智能体<select v-model="selected.agent_version_id"><option :value="undefined">节点提示词</option><option v-for="a in agents.filter(a=>!a.project_id||a.project_id===props.source?.project_id)" :key="a.id" :value="a.id">{{a.title}} · v{{a.version}}</option></select></label>
 <p class="panel" v-if="selected.agent_version_id">使用该智能体的角色提示词及绑定技能。</p><label v-else>节点提示词<textarea rows="4" v-model="selected.prompt"/></label>
-<label>使用模型<select v-model="selected.model_profile_id"><option :value="undefined">沿用角色或任务模型</option><optgroup v-for="c in connections" :label="c.name" :key="c.id"><option v-for="m in c.profiles" :key="m.id" :value="m.id">{{m.model_name}}</option></optgroup></select></label>
+<label>使用模型<select v-model="selected.model_profile_id"><option :value="undefined">沿用角色或任务模型</option><optgroup v-for="c in connections" :label="c.name" :key="c.id"><option v-for="m in c.profiles" :key="m.id" :value="m.id">{{modelTitle(m)}}</option></optgroup></select></label>
 <label v-if="selected.type==='revise'">最多修订轮数<input type="number" v-model.number="selected.rounds" min="1" max="5"></label>
 <label class="row" v-if="['review','compare','outline'].includes(selected.type)"><input type="checkbox" v-model="selected.optional">允许手动跳过</label></template>
 <p v-if="selected.revision_checks?.length">授权修订 · {{selected.revision_checks.join('、')}}</p><h3>输入映射</h3><div class="row rule between" v-for="[a,z] in incoming" :key="a"><span class="cut">{{a}} · {{Object.entries(selected.inputs||{}).filter(([,v])=>v===a).map(([k])=>k).join('、')||'先后顺序'}}</span><button title="断开连接" @click="disconnect(graph,a,z)"><Unplug/></button></div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { api, useAction, type S } from '../../shared/http'
+import { modelTitle, api, useAction, type S } from '../../shared/http'
 import Modal from '../../shared/Modal.vue'
 import PackagePreview from './PackagePreview.vue'
 import { nodesOf, bindings, type Recipe } from './packages'
@@ -68,7 +68,7 @@ function submit() {
             >
             <template v-else-if="key === 'model_profile_id'"
               ><optgroup v-for="c in connections" :key="c.id" :label="c.name">
-                <option v-for="p in c.profiles" :key="p.id" :value="p.id">{{ p.model_name }}</option>
+                <option v-for="p in c.profiles" :key="p.id" :value="p.id">{{ modelTitle(p) }}</option>
               </optgroup></template
             >
             <template v-else

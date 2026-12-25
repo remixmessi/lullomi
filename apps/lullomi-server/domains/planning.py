@@ -21,12 +21,12 @@ from common.db import (
     require,
     scope,
 )
+from common.model_settings import matches_version
 from common.web import B, C, Input, api
 from worker import engine
 
 from . import models as m
 from . import services as s
-from .connections import permission, profile
 from .story import COLS
 
 
@@ -134,8 +134,7 @@ def propose(request, project_id: UUID, branch_id: UUID, data: Plan):
             require(data.discussion is None or data.mode == "dialogue")
             if data.mode == "dialogue":
                 require(data.model_profile_id and data.body.strip())
-                permission(uid, b.project_id)
-                connection, model = profile(uid, data.model_profile_id)
+                connection, model, access = engine.model_access(b, data.model_profile_id)
                 params = {
                     "title": data.title,
                     "sample": data.body,
@@ -146,7 +145,7 @@ def propose(request, project_id: UUID, branch_id: UUID, data: Plan):
                     opts = data.discussion
                     require(
                         opts.endpoint_version == connection.endpoint_version
-                        and opts.profile_version == model.lock_version,
+                        and matches_version(model, opts.profile_version),
                         409,
                         "target_changed",
                     )
@@ -166,6 +165,7 @@ def propose(request, project_id: UUID, branch_id: UUID, data: Plan):
                     "planning",
                     digest([request.path, request.headers["Idempotency-Key"]]),
                     b,
+                    expected_access=access,
                 )
                 return {"task_id": t.id}
             proposal = {"title": data.title, "body": data.body}
@@ -367,8 +367,7 @@ def rolling(request, project_id: UUID, branch_id: UUID, data: Rolling):
         b = branch(uid, project_id, branch_id, True)
 
         def submit():
-            permission(uid, project_id)
-            profile(uid, data.model_profile_id)
+            _, _, access = engine.model_access(b, data.model_profile_id)
             require(len(data.chapter_ids) == len(set(data.chapter_ids)))
             rows = outline_basis(b, data.chapter_ids)
             locked = [r for r in rows if r["locked"]]
@@ -392,7 +391,12 @@ def rolling(request, project_id: UUID, branch_id: UUID, data: Rolling):
                 },
             }
             task = engine.submit(
-                uid, refs, "planning", digest([request.path, request.headers["Idempotency-Key"]]), b
+                uid,
+                refs,
+                "planning",
+                digest([request.path, request.headers["Idempotency-Key"]]),
+                b,
+                expected_access=access,
             )
             return {
                 "task_id": task.id,
@@ -638,8 +642,7 @@ def redo_plan(request, project_id: UUID, branch_id: UUID, item_id: UUID, data: R
             selected = set(data.labels)
             require(len(selected) == len(data.labels) and selected <= {p["label"] for p in parts})
             require(not any(p["locked"] and p["label"] in selected for p in parts), 409, "locked")
-            permission(uid, project_id)
-            profile(uid, data.model_profile_id)
+            _, _, access = engine.model_access(b, data.model_profile_id)
             sample = encode(
                 {
                     "instruction": data.instruction,
@@ -656,7 +659,12 @@ def redo_plan(request, project_id: UUID, branch_id: UUID, item_id: UUID, data: R
                 },
             )
             task = engine.submit(
-                uid, refs, "planning", digest([request.path, request.headers["Idempotency-Key"]]), b
+                uid,
+                refs,
+                "planning",
+                digest([request.path, request.headers["Idempotency-Key"]]),
+                b,
+                expected_access=access,
             )
             return {"task_id": task.id}
 

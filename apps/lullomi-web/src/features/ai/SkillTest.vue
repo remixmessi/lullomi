@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onUnmounted } from 'vue'
-import { api, branch, useAction, taskLabels, type S, type Book } from '../../shared/http'
+import { modelTitle, api, branch, useAction, taskLabels, type S, type Book } from '../../shared/http'
 import { follow } from '../../shared/events'
 import type { Recipe } from './packages'
 const props = defineProps<{
@@ -69,7 +69,7 @@ function test() {
         >测试模型<select required v-model="model">
           <option disabled value="">选择模型</option>
           <optgroup v-for="c in connections" :key="c.id" :label="c.name">
-            <option v-for="p in c.profiles" :key="p.id" :value="p.id">{{ p.model_name }}</option>
+            <option v-for="p in c.profiles" :key="p.id" :value="p.id">{{ modelTitle(p) }}</option>
           </optgroup>
         </select></label
       >

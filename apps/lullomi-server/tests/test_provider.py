@@ -849,3 +849,120 @@ def test_private_thought_is_not_a_reply(monkeypatch, settings, protocol):
     ]
     result, _, deltas = run_stream(monkeypatch, settings, protocol, events)
     assert result[0] == "visible" and deltas == ["visible"]
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_search_stream_keeps_server_tools_out_of_local_batch(monkeypatch, settings, local):
+    def start(index, kind, name):
+        return {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": kind, "id": str(index), "name": name, "input": {}},
+        }
+
+    def fragment(index, value):
+        return {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "input_json_delta", "partial_json": value},
+        }
+
+    events = [
+        start(0, "server_tool_use", "web_search"),
+        fragment(0, '{"query":'),
+        fragment(0, '"demo"}'),
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "web_search_tool_result", "tool_use_id": "0", "content": []},
+        },
+        {"type": "content_block_stop", "index": 1},
+        {"type": "content_block_start", "index": 2, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 2, "delta": {"type": "text_delta", "text": "OK"}},
+        {"type": "content_block_stop", "index": 2},
+    ]
+    if local:
+        for i in range(3, 7):
+            events.extend(
+                [
+                    start(i, "tool_use", "lookup"),
+                    fragment(i, "{}"),
+                    {"type": "content_block_stop", "index": i},
+                ]
+            )
+    events.extend(
+        [
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "tool_use" if local else "end_turn"},
+            },
+            {"type": "message_stop"},
+        ]
+    )
+    prompt = provider.ChatRequest([{"role": "user", "content": "hello"}], []) if local else "hello"
+    (result, _), _, deltas = run_stream(monkeypatch, settings, "anthropic_messages", events, prompt)
+    if local:
+        assert [c["id"] for c in result.calls] == ["3", "4", "5", "6"]
+    else:
+        assert result == "OK" and deltas == ["OK"]
+
+
+@pytest.mark.parametrize("index", [1, True, -1])
+def test_search_rejects_unregistered_delta(monkeypatch, settings, index):
+    events = [
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "server_tool_use", "name": "web_search"},
+        },
+        {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "input_json_delta", "partial_json": "{}"},
+        },
+        {"type": "message_stop"},
+    ]
+    with pytest.raises(Problem, match="invalid_tool_call"):
+        run_stream(monkeypatch, settings, "anthropic_messages", events)
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_responses_output_positions_are_not_call_counts(monkeypatch, settings, count):
+    output = [{"type": "web_search_call"}]
+    events = [{"type": "response.output_item.added", "output_index": 0, "item": output[0]}]
+    for index in range(1, count + 1):
+        call = {"type": "function_call", "call_id": str(index), "name": "lookup", "arguments": "{}"}
+        output.append(call)
+        events.extend(
+            [
+                {
+                    "type": "response.output_item.added",
+                    "output_index": index,
+                    "item": call | {"arguments": ""},
+                },
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "output_index": index,
+                    "delta": "{}",
+                },
+                {"type": "response.output_item.done", "output_index": index, "item": call},
+            ]
+        )
+    events.append({"type": "response.completed", "response": {"output": output}})
+    prompt = provider.ChatRequest([{"role": "user", "content": "hello"}], [])
+    if count == 5:
+        with pytest.raises(Problem, match="invalid_tool_call"):
+            run_stream(monkeypatch, settings, "openai_responses", events, prompt)
+    else:
+        (result, _), _, _ = run_stream(monkeypatch, settings, "openai_responses", events, prompt)
+        assert [c["id"] for c in result.calls] == ["1", "2", "3", "4"]
+
+
+def test_responses_delta_limit_uses_distinct_local_indexes():
+    calls = {}
+    for idx in (5, 5, 6, 7, 8):
+        provider._response_delta_call(calls, {"output_index": idx})
+    for idx in (9, -1, False):
+        with pytest.raises(Problem, match="invalid_tool_call"):
+            provider._response_delta_call(calls, {"output_index": idx})
