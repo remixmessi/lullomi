@@ -36,6 +36,11 @@ from worker.discussion_stream import unfence
 
 from . import book_settings, services, tasks
 from . import models as m
+from .book_discussion_prompt import (
+    COMPACT_PROHIBITED_BEHAVIORS,
+    FULL_GUIDANCE,
+    PLANNER_NAME,
+)
 from .connections import permission, profile
 from .planning import Direction, Guide
 from .schemas import ProjectIn
@@ -58,7 +63,8 @@ GUIDE = (
     "章节细纲",
 )
 KEYS = ("书名", "题材", "作品简介", "创作语言", "目标字数", *GUIDE)
-PROMPT = (
+# 仅供建书前的个人策划对话使用。历史任务没有提示词快照，保留原文供其执行。
+LEGACY_PROMPT = (
     "你是小说策划编辑。根据连续问答与作者当前草案，直接回应作者，逐步了解整本作品。"
     "从灵感出发，可先讨论主角、阻力、选择代价、持续冲突与结局，无需先起书名。"
     "参照字段逐步核对题材定位、读者、设定、人物、剧情、大纲及作品资料。作者想结束时总结已定内容与空缺，允许跳过。"
@@ -71,8 +77,35 @@ PROMPT = (
     "一次只问一题，题干不超过 300 字，给出 2～6 个互不相同、可直接回答的短选项，每项最多 120 字。"
     "不要在 reply 中重复列出选项。比较故事方向时直接用 directions，其他没有选择题的轮次省略 follow_up。"
     "directions 为最多三项的备选数组，无备选用空数组，每项仅含非空字符串 title 和 body。字段："
-    + "、".join(KEYS)
+    "书名、题材、作品简介、创作语言、目标字数、一句话灵感、目标读者、核心卖点与方向、故事发生在哪里、主角与目标、"
+    "人物关系、不可改动的设定、主线与支线、冲突与伏笔、全书大纲、分卷大纲、章节细纲"
 )
+COMPACT_GUIDANCE = (
+    f"你叫「{PLANNER_NAME}」，是小说策划编辑。从灵感谈起，无需书名。"
+    "首次给三个方向，后续可比较、组合、重拟，按需一问。"
+    "区分已定、暂定、候选、废弃，以最新决定为准。仅作者确认建书。"
+)
+OUTPUT_RULES = (
+    "\n\n"
+    "只输出 JSON 对象，第一项是非空自然对话 reply。"
+    "changes 是字段到字符串的映射，仅写本轮作者明确给定或采纳的内容，保留同字段仍有效的信息。"
+    "不改 locked，不写候选或占位，无更新用空对象。创作语言用 zh-Hans、zh-Hant、en、ja 或 ko，目标字数用正整数字符串。"
+    "memory 可选，最多 500 字，记录已定事项、约束和待确认问题，不记录未采纳备选。"
+    "追问需要点选时使用 follow_up，含 prompt（最多 300 字）和 options（2～6 个非空互异字符串，每项最多 120 字）。"
+    "不在 reply 重复选项，无点选时省略 follow_up。"
+    "可供选择的故事方向放入 directions，最多三项，每项仅含非空 title 和 body，无备选用空数组。"
+    "changes 仅限下列字段，每项最多 10000 字符。" + "、".join(KEYS)
+)
+COMPACT_OUTPUT_RULES = (
+    "\n\n只输出 JSON 对象，首项非空自然回复 reply。"
+    "changes 为下列字段→字符串（各≤10000字），仅写本轮给定或采纳项，保留有效项。"
+    "禁改 locked、填占位，无更新为{}。创作语言用 zh-Hans、zh-Hant、en、ja、ko，目标字数为正整数字符串。"
+    "memory 可选≤500字，只记已定事项、约束、待确认问题。"
+    "点选用 follow_up，prompt≤300字，options 为2～6个非空互异短句（各≤120字），reply 不复列。无点选省略。"
+    "directions≤3项，仅含非空 title、body，无备选用[]。字段：" + "、".join(KEYS)
+)
+COMPACT_PROMPT = f"{COMPACT_GUIDANCE}\n\n{COMPACT_PROHIBITED_BEHAVIORS}{COMPACT_OUTPUT_RULES}"
+PROMPT = FULL_GUIDANCE + OUTPUT_RULES
 
 
 class StopDiscussion(Input):
@@ -174,6 +207,29 @@ def check_draft(draft):
     )
 
 
+def prepare_prompt(refs, rows, old, data, conn, model):
+    """按实际序列化后的请求大小选择提示词，并把选中的内容写入任务快照。"""
+    selected = None
+    for full, prompt in ((True, PROMPT), (False, COMPACT_PROMPT)):
+        candidate = refs | {"planning_prompt": prompt}
+        try:
+            view = planning_agent.prepare(
+                candidate, rows, old, prompt, data.compact, data.summary, conn.protocol, model
+            )
+        except Problem as exc:
+            if full and exc.code == "narrow_selection":
+                continue
+            # 基础稿可能无需压缩，此时不能采用仅用于已有检查点的手写纪要。
+            if selected is not None and exc.code in ("narrow_selection", "invalid_summary"):
+                return selected
+            raise
+        if selected is None or view["covered"] < selected[1]["covered"]:
+            selected = candidate, view
+        if view["covered"] == old.get("covered", 0):
+            break
+    return selected
+
+
 def latest(uid, pk):
     task = ensure(discussions(uid).select_for_update().filter(id=pk).first())
     require(
@@ -249,9 +305,7 @@ def prepare(uid, data, *, lock=False):
         refs["forked_from"] = str(previous.id)
     if data.mode == "steer":
         refs["redirected_from"] = str(previous.id)
-    view = planning_agent.prepare(
-        refs, rows, old, PROMPT, data.compact, data.summary, conn.protocol, model
-    )
+    refs, view = prepare_prompt(refs, rows, old, data, conn, model)
     view["context_hash"] = digest(
         [view["context_hash"], conn.endpoint_version, runtime_version(model)]
     )
@@ -483,7 +537,8 @@ def execute(node, task):
     def history():
         return chain(task.owner_id, refs["history_ids"], validate=True)
 
-    raw = unfence(planning_agent.run(node, refs, history(), PROMPT, history))
+    prompt = refs.get("planning_prompt", LEGACY_PROMPT)
+    raw = unfence(planning_agent.run(node, refs, history(), prompt, history))
     answer = ConversationReply.model_validate_json(raw)
     require(
         answer.reply.strip()
