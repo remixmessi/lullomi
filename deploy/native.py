@@ -2,7 +2,6 @@
 
 import base64
 import configparser
-import fcntl
 import hashlib
 import http.client
 import json
@@ -17,6 +16,16 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+if os.name == "nt":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+else:
+    import fcntl
+
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / "var/native"
 CURRENT = STATE / "current"
@@ -24,6 +33,8 @@ LISTENER = STATE / "listener.json"
 LOGS = STATE / "logs"
 CONFIG = ROOT / "config.conf"
 SERVICES = ("worker", "api")
+VENV_PYTHON = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
+NPM = "npm.cmd" if os.name == "nt" else "npm"
 
 
 def run(*args, cwd=ROOT, capture=False, **kwargs):
@@ -112,7 +123,7 @@ def prepare(old):
             candidate
             and (candidate / "ready").is_file()
             and (candidate / "ready").read_text() == digest.hexdigest()
-            and (candidate / "server/.venv/bin/python").is_file()
+            and (candidate / "server" / VENV_PYTHON).is_file()
             and (candidate / "web/dist/index.html").is_file()
         ):
             return candidate
@@ -139,7 +150,7 @@ def prepare(old):
             stderr=log,
         )
         run(
-            "npm",
+            NPM,
             "ci",
             "--include=dev",
             "--no-fund",
@@ -150,7 +161,7 @@ def prepare(old):
             stdout=log,
             stderr=log,
         )
-        run("npm", "run", "build", cwd=release / "web", env=node, stdout=log, stderr=log)
+        run(NPM, "run", "build", cwd=release / "web", env=node, stdout=log, stderr=log)
     shutil.rmtree(release / "web/node_modules")
     (release / "ready").write_text(digest.hexdigest())
     return release
@@ -316,9 +327,31 @@ def app_environment(cfg):
     return env
 
 
+def windows_identity(pid, name):
+    # 虚拟环境的 python.exe 可能是转发进程，按启动时间识别，防止 PID 复用。
+    query_and_sync = 0x1000 | 0x100000  # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+    handle = wintypes.HANDLE(kernel32.OpenProcess(query_and_sync, False, pid))
+    if not handle:
+        if ctypes.get_last_error() in (5, 87):  # 无权访问或进程不存在
+            return None
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if kernel32.WaitForSingleObject(handle, 0) == 0:
+            return None
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        stamp = f"{os.path.normcase(ROOT)}:{name}:{pid}".encode() + bytes(times[0])
+        return hashlib.sha256(stamp).hexdigest()
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def identity(pid, name):
-    if pid <= 1:
+    if pid <= 1 or pid > 0xFFFFFFFF:
         return None
+    if os.name == "nt":
+        return windows_identity(pid, name)
     result = sp.run(
         ["ps", "-ww", "-p", str(pid), "-o", "lstart=,command="],
         check=False,
@@ -346,13 +379,44 @@ def running(name):
     return None
 
 
+def interrupt_windows(name, pid):
+    # 辅助进程不继承调用方的控制台，只向本服务的独立控制台发 Ctrl+C。
+    if name not in SERVICES or running(name) != pid:
+        return
+    if not kernel32.AttachConsole(pid):
+        if running(name) == pid:
+            raise RuntimeError(f"无法连接 {name} 的控制台。")
+        return
+    if running(name) == pid and not (
+        kernel32.SetConsoleCtrlHandler(None, True) and kernel32.GenerateConsoleCtrlEvent(0, 0)
+    ):
+        raise RuntimeError(f"无法通知 {name} 停止。")
+
+
+def request_stop(name, pid):
+    if os.name == "nt":
+        run(
+            sys.executable,
+            "-I",
+            "-X",
+            "utf8",
+            __file__,
+            "--interrupt",
+            name,
+            str(pid),
+            creationflags=sp.DETACHED_PROCESS,
+        )
+    else:
+        os.kill(pid, signal.SIGTERM)
+
+
 def stop_apps():
     for name in SERVICES:
         pid = running(name)
         if not pid:
             continue
         try:
-            os.kill(pid, signal.SIGTERM)
+            request_stop(name, pid)
         except ProcessLookupError:
             continue
         until = time.monotonic() + 90
@@ -395,13 +459,14 @@ def launch(release, env, host, port, services):
             continue
         with (LOGS / f"{name}.log").open("a") as log:
             proc = sp.Popen(
-                [server / ".venv/bin/python", *args],
+                [server / VENV_PYTHON, *args],
                 cwd=server,
                 env=dict(env, LULLOMI_WEB_ROOT=str(release / "web/dist")),
                 stdin=sp.DEVNULL,
                 stdout=log,
                 stderr=log,
-                start_new_session=True,
+                start_new_session=os.name != "nt",
+                creationflags=sp.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         try:
             stamp = None
@@ -428,7 +493,10 @@ def launch(release, env, host, port, services):
                 raise RuntimeError(f"{name} 启动失败，请检查 {log.name}。")
         except BaseException:
             if proc.poll() is None:
-                proc.terminate()
+                if os.name == "nt" and running(name) == proc.pid:
+                    request_stop(name, proc.pid)
+                else:
+                    proc.terminate()
                 proc.wait(timeout=90)
             raise
 
@@ -446,7 +514,8 @@ def start(action):
     if listener != [host, port]:
         try:
             with socket.socket() as probe:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                option = socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR
+                probe.setsockopt(socket.SOL_SOCKET, option, 1)
                 probe.bind((host, 0 if listener and listener[1] == port else port))
                 probe.listen()
         except OSError as exc:
@@ -478,8 +547,12 @@ def main(action):
     LOGS.mkdir(parents=True, exist_ok=True)
     with (STATE / "control.lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
             raise RuntimeError("另一个启停操作正在进行。") from None
         if action == "stop":
             stop_apps()
@@ -492,7 +565,10 @@ def main(action):
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        if os.name == "nt" and sys.argv[1] == "--interrupt":
+            interrupt_windows(sys.argv[2], int(sys.argv[3]))
+        else:
+            main(sys.argv[1])
     except sp.CalledProcessError as exc:
         raise SystemExit(
             f"Lullomi：{Path(exc.cmd[0]).name} 执行失败，请检查上方错误或 {LOGS}。"

@@ -33,11 +33,16 @@
 ~~~sh
 git clone https://github.com/remixmessi/lullomi.git
 cd lullomi
+~~~
+
+Windows 初次使用且缺少 `config.conf` 时，在项目根目录运行 `.\lullomi.cmd start`，脚本会生成模板并提示填写。macOS 和 Linux 可执行：
+
+~~~sh
 cp -n deploy/config.conf.example config.conf
 chmod 600 config.conf
 ~~~
 
-编辑根目录 `config.conf`，在 `[database]` 中填写 `url`、`username` 和 `password`。`url` 形如 `postgresql://db.example.com:5432/lullomi`。[配置项说明](deploy/README.md#本机配置)
+数据库在服务器上时，无需在本机安装 PostgreSQL。编辑根目录 `config.conf`，在 `[database]` 中填写服务器的 `url`、`username` 和 `password`。`url` 形如 `postgresql://db.example.com:5432/lullomi`。[配置项说明](deploy/README.md#本机配置)
 
 ### 准备数据库
 
@@ -146,11 +151,14 @@ psql -X -v ON_ERROR_STOP=1 -c "
 
 ### 整站启动
 
-~~~sh
-./lullomi.sh start
-~~~
+在项目根目录运行以下命令之一。Windows 如果提示找不到 `lullomi.cmd`，请先切换到包含该文件的目录，或用脚本的完整路径调用。
 
-默认访问 [http://127.0.0.1:8000](http://127.0.0.1:8000)。登录后可在书架新建作品或导入旧稿。用 `./lullomi.sh stop` 停止服务，修改配置或源码后用 `./lullomi.sh restart`。通过 Git 克隆且目标版本无需数据库变更时，可用 `./lullomi.sh update` 快进拉取并启动。[完整启停说明](deploy/README.md#整站启动脚本)
+| 系统 | 启动 | 停止 | 重启 | 快进更新并启动 |
+| --- | --- | --- | --- | --- |
+| Windows（CMD 或 PowerShell） | `.\lullomi.cmd start` | `.\lullomi.cmd stop` | `.\lullomi.cmd restart` | `.\lullomi.cmd update` |
+| macOS / Linux | `./lullomi.sh start` | `./lullomi.sh stop` | `./lullomi.sh restart` | `./lullomi.sh update` |
+
+默认访问 [http://127.0.0.1:8000](http://127.0.0.1:8000)。登录后可在书架新建作品或导入旧稿。修改配置后用 `restart` 重启服务。仅在通过 Git 克隆且目标版本无需数据库变更时使用 `update`。[完整启停说明](deploy/README.md#整站启动脚本)
 
 ## 界面预览
 
