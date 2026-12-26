@@ -35,7 +35,8 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'database.url'):
             native.config()
         self.assertEqual(native.CONFIG.read_text(), self.template)
-        self.assertEqual(native.CONFIG.stat().st_mode & 0o077, 0)
+        if os.name == 'posix':
+            self.assertEqual(native.CONFIG.stat().st_mode & 0o077, 0)
 
     def test_auth_limits(self):
         self.template = self.template.replace('real_ip_proxies =', 'real_ip_proxies = 192.0.2.1')

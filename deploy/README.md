@@ -2,13 +2,13 @@
 
 ## 整站启动脚本
 
-[根目录脚本](../lullomi.sh)仅在本机原生运行。四条命令都不调用 Docker 或 Colima，也不读取 `.env`。服务器和 NAS 的[手动容器部署](#配置与启动)是独立入口。
+使用根目录的 [Windows 脚本](../lullomi.cmd)或 [macOS / Linux 脚本](../lullomi.sh)在本机原生运行整站。四条命令都不调用 Docker 或 Colima，也不读取 `.env`。服务器和 NAS 的[手动容器部署](#配置与启动)是独立入口。
 
 本机准备 Python 3.13、uv、Node.js 24 和 npm。首次构建按锁文件安装项目依赖，依赖未缓存时需要联网。应用使用项目已有的 Psycopg 连接数据库，不安装、初始化或启停 PostgreSQL 服务。仅运行后端可按[后端说明](../apps/lullomi-server/README.md#在本地运行)独立操作。
 
 ### 本机配置
 
-编辑根目录的 `config.conf`，权限设为 `600`，该文件已被 Git 忽略。若没有配置文件，可复制[配置模板](config.conf.example)到根目录并命名为 `config.conf`。首次运行 `start` 也会自动生成缺失的模板并提示填写。已有站点缺少配置时请恢复原文件。
+编辑根目录的 `config.conf`，该文件已被 Git 忽略。Windows 请限制配置与 `var/native/` 的访问权限，仅授权站点运行账号和管理员；macOS / Linux 将配置文件权限设为 `600`。若没有配置文件，可复制[配置模板](config.conf.example)到根目录并命名为 `config.conf`。首次运行 `start` 也会自动生成缺失的模板并提示填写。已有站点缺少配置时请恢复原文件。
 
 首次启动前请部署人员在 PostgreSQL 服务器上准备专用空库，选择一种初始化方式。启停脚本只把连接参数传给应用，不访问数据库，也不判断库是否已初始化。填写模板中的数据库分区，保留其他分区。[使用 Django 迁移](../README.md#使用-django-迁移) · [全新库手动执行 SQL](../README.md#全新库手动执行-sql)
 
@@ -34,13 +34,15 @@ password = 填写数据库密码
 
 ### 启动与停止
 
-~~~sh
-./lullomi.sh start
-~~~
+Windows 在项目根目录的 CMD 或 PowerShell 中运行 `.\lullomi.cmd start`。下文所有 `./lullomi.sh` 都可替换为 `.\lullomi.cmd`，参数相同。确保 `py` 或 `python` 在 `PATH` 中，连接服务器上的 PostgreSQL 无需在 Windows 安装数据库或 `psql`。
+
+从其他目录运行时，请提供完整路径。以带空格的路径为例，CMD 用 `"D:\My Apps\lullomi\lullomi.cmd" start`，PowerShell 用 `& "D:\My Apps\lullomi\lullomi.cmd" start`。可用 `--help` 查看用法，或在仓库根目录运行 `py -3 -I -X utf8 deploy/test_lullomi_windows.py` 做离线检查。
+
+macOS / Linux 在项目根目录运行 `./lullomi.sh start`。
 
 脚本只检查 `/api/v1/health/live` 和 Worker 进程。启动成功不代表数据库可用或结构已更新。部署人员需要单独检查服务就绪状态时，可执行 `curl --fail http://127.0.0.1:8000/api/v1/health/ready`。该接口会查询数据库，不会核对全部迁移。
 
-默认打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。Web 静态资源和 API 共用端口。也可以从其他目录用脚本的绝对路径调用。
+默认打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。Web 静态资源和 API 共用端口。
 
 | 命令 | 作用 |
 | --- | --- |
